@@ -203,7 +203,7 @@ function showCard(m) {
 
 // ---------- 4. plan ----------
 /** A plan is one sentence (as the server cuts it; recordings too). */
-const short = (s) => (s.split(/(?<=[.?!]["”’)]?)\s+/)[0] || '').trim();
+const short = (s) => (s.split(/(?<=[.?!]["”’)]?)\s+(?=["“‘(]?[A-Z])/)[0] || '').trim();
 
 function kickoff(m) {
   m.state = 'planning';
