@@ -92,7 +92,6 @@ export async function createRecordedApi(base) {
       return { id: work, version: versions(work)[n].work?.version };
     },
     async killWork() {},
-    async stop() {},
     realSeconds(work) { const e = now(work); return e && speed(e.events, LONGEST) > 1.2 ? e.events.at(-1).t / 1000 : null; },
     async sessions(q = '') {
       const all = rec.viewer?.sessions || [], words = q.toLowerCase().split(/\s+/).filter(Boolean);

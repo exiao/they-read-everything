@@ -102,7 +102,6 @@ export function createLiveApi(token) {
     keep: (work) => json(`/api/work/${id(work)}/keep`, {}),
     redo: (work, note) => json(`/api/work/${id(work)}/redo`, { note }),
     killWork: (work) => json(`/api/work/${id(work)}/kill`, {}),
-    stop: (work) => json(`/api/work/${id(work)}/stop`, {}),
     sessions: (q) => json('/api/sessions' + (q ? '?q=' + encodeURIComponent(q) : '')),
     session: async (s) => { try { return await json(`/api/sessions/${id(s)}`); } catch (e) { if (e.code === '404') return null; throw e; } },
     learned: () => json('/api/ending'),

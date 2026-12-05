@@ -24,7 +24,6 @@ const open_ = ['new', 'planning', 'working', 'ready', 'failed'];
 let api, world, stopScan = () => {};
 const el = { log: $('#logbook'), hud: $('#hud'), engine: $('#engine'), status: $('#status'), board: $('#board'), panel: $('#panel'), viewer: $('#viewer'), toast: $('#toast'), room: $('#room') };
 const engineLabel = (id) => S.engines.find((e) => e.id === id)?.label || { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' }[id] || id || '';
-const voice = (who, slot) => t(`person.${who}.${slot}`);
 const missions = () => [...S.missions.values()];
 const EMOJI = { doc: '📝', table: '📊', page: '🖼️', code: '🔧', film: '🎬', game: '🕹️' };
 const busyWith = (m) => world.setMood(m.who, 'working', EMOJI[m.deliverable?.kind]);
@@ -83,7 +82,7 @@ async function opening() {
     any && h('p', { class: 'in' }, t(api.recorded ? 'open.recorded' : S.from ? 'open.in' : 'open.most', { engine: engineLabel(S.from || S.engine) })),
     S.engines.filter((e) => e.installed).length > 1 && engineChoice({ engines: S.engines, chosen: S.engine, onPick: pick }), // one agent: the line above already names it
     any ? button(t('open.start'), enter, { kind: 'primary wide', 'data-main': true }) : button(t('err.again'), opening, { kind: 'primary wide', 'data-main': true }),
-    any && !api.recorded && h('p', { class: 'small' }, t(S.sample ? 'open.private.sample' : 'open.private'))));
+    ));
   draw();
 }
 
@@ -164,7 +163,7 @@ async function restore() {
 }
 
 // ---------- 3. the board ----------
-const on = { kickoff, kill, stop, see: openViewer, quote: (m) => openLog({ session: m.quote.session, turn: m.quote.turn }), again: (m) => (m.workId ? redo(m, '') : go(m, m.answers || {})) };
+const on = { kickoff, kill, see: openViewer, quote: (m) => openLog({ session: m.quote.session, turn: m.quote.turn }), again: (m) => (m.workId ? redo(m, '') : go(m, m.answers || {})) };
 function drawBoard() {
   const list = missions();
   world.setBoard(list.map((m) => ({ id: m.id, who: m.who, state: m.state === 'kept' ? 'kept' : m.state === 'ready' ? 'ready' : m.state === 'working' ? 'working' : 'new' })));
@@ -207,20 +206,15 @@ const short = (s) => (s.split(/(?<=[.?!]["”’)]?)\s+(?=["“‘(]?[A-Z])/)[0]
 
 function kickoff(m) {
   m.state = 'planning';
-  const answers = {};
+  const answers = {}; // no questions: kicking it off was the answer
   // The plan opens with what should have happened, in their voice, so the card's why is not said twice.
   const line = says(''), dots = h('span', { class: 'thinking', 'aria-hidden': true }, h('i'), h('i'), h('i'));
   line.el.prepend(dots);
-  const qs = h('div', { class: 'questions' });
-  let asked = [], planned = false;
+  let planned = false;
   const goBtn = button(t('plan.go'), () => go(m, answers), { kind: 'primary wide', 'data-main': true, disabled: true });
-  const ready = () => { goBtn.disabled = !planned || asked.some((q) => !answers[q.id]); goBtn.title = planned && goBtn.disabled ? t('plan.pick') : ''; };
-  const ask = (list) => { asked = list.slice(0, 1); qs.replaceChildren(...asked.map((q) => h('fieldset', { class: 'q' }, h('legend', {}, q.text),
-    h('div', { class: 'options', role: 'radiogroup', 'aria-label': q.text }, (q.options || []).slice(0, 3).map((o) => h('button', { type: 'button', role: 'radio', class: 'option', 'aria-checked': 'false',
-      onclick: (e) => { answers[q.id] = o; for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-checked', String(b === e.currentTarget)); ready(); } }, o)))))); ready(); };
+  const ready = () => { goBtn.disabled = !planned; };
   const stopPlan = api.plan(m.id, (event, d) => {
     if (event === 'delta') { /* the plan shows once, whole: the server's one sentence on done */ }
-    else if (event === 'questions') ask(Array.isArray(d) ? d : d.questions || []);
     else if (event === 'done') { // the server's one sentence, shown whole
       dots.remove(); line.end(); planned = true; ready();
       const plan = short(d.plan || d.text || '');
@@ -234,14 +228,13 @@ function kickoff(m) {
   world.setMood(m.who, 'idle');
   world.approach(m.who);
   open({ name: 'plan', onClose: () => { stopPlan(); if (m.state === 'planning') m.state = 'new'; } },
-    speaker({ who: m.who, onClose: close, cls: 'plan', body: [h('h3', { class: 'told' }, m.title), line.el, qs], actions: goBtn }), { who: m.who, focus: null });
+    speaker({ who: m.who, onClose: close, cls: 'plan', body: [h('h3', { class: 'told' }, m.title), line.el], actions: goBtn }), { who: m.who, focus: null });
 }
 async function go(m, answers) {
   m.answers = answers;
   close();
   Object.assign(m, { state: 'working', startedAt: Date.now(), line: '', error: null });
   busyWith(m);
-  world.say(m.who, voice(m.who, 'onit'), { ms: 3200 });
   drawBoard();
   try {
     const r = await api.go(m.id, answers);
@@ -311,14 +304,6 @@ function fail(m, e) {
   world.setMood(m.who, 'sorry');
   drawBoard();
 }
-async function stop(m) {
-  m.stopEvents?.();
-  Object.assign(m, { state: m.work ? (m.work.kept ? 'kept' : 'ready') : 'failed', error: '' }); // a stopped job is tried again, not started anew
-  world.setMood(m.who, 'idle');
-  drawBoard();
-  try { await api.stop(m.workId); } catch (e) { toast(e.message); }
-}
-
 // ---------- 6. delivered ----------
 const pictureOf = (m) => m.work?.thumb || thumb({ kind: kindOf(m.work || m.deliverable || {}), title: m.title });
 async function delivered(m, work) {
@@ -328,7 +313,7 @@ async function delivered(m, work) {
   world.setMood(m.who, 'done');
   if (S.view) return;
   await settle(world.approach(m.who, { carry: pictureOf(m) }), 9000); // they bring it
-  world.say(m.who, cut(work.summary || voice(m.who, 'ready'), 60), { ms: 4500 });
+  if (work.summary) world.say(m.who, cut(work.summary, 60), { ms: 4500 });
   if (!S.view) showCard(m);
 }
 function openViewer(m) {
@@ -340,7 +325,7 @@ function openViewer(m) {
   const foot = h('footer', { class: 'view-foot' });
   const main = () => foot.replaceChildren(
     h('div', { class: 'view-says' }, portrait(m.who, 'proud'), h('div', {},
-      h('p', {}, w.summary || voice(m.who, 'ready')),
+      w.summary && h('p', {}, w.summary),
       w.rulesUsed?.length ? h('p', { class: 'remembered' }, t('view.remembered', { rule: w.rulesUsed.map((r) => r.text || r).join(' · ') })) : null,
       where && h('p', { class: 'landed' }, h('span', {}, t('view.landed.' + (landed.kind || 'file'))), ' ', h('code', {}, where)),
       landed.diffStat && h('pre', { class: 'stat' }, landed.diffStat),
@@ -370,7 +355,6 @@ async function keep(m) {
   Object.assign(m, { state: 'kept' });
   m.work.kept = true;
   world.setMood(m.who, 'proud');
-  world.say(m.who, voice(m.who, 'kept'), { ms: 3000 });
   drawBoard();
   try { const r = await api.keep(m.workId); if (r?.landed) m.work.landed = r.landed; } catch (e) { toast(e.message); }
   setTimeout(() => world.setMood(m.who, 'idle'), 3500);
@@ -381,7 +365,6 @@ async function redo(m, note) {
   const after = m.work?.version || 0;
   Object.assign(m, { state: 'working', startedAt: Date.now(), line: '' });
   busyWith(m);
-  world.say(m.who, voice(m.who, 'redo'), { ms: 3200 });
   drawBoard();
   try { const r = await api.redo(m.workId, note); m.workId = r?.workId || r?.id || m.workId; follow(m, after); }
   catch (e) { Object.assign(m, { state: m.work ? 'ready' : 'failed' }); world.setMood(m.who, 'idle'); drawBoard(); toast(e.message); }
@@ -391,7 +374,6 @@ async function kill(m) {
   m.stopEvents?.();
   S.missions.delete(m.id);
   world.setMood(m.who, 'idle');
-  world.say(m.who, voice(m.who, 'killed'), { ms: 2600 });
   drawBoard();
   try { const r = await (m.workId ? api.killWork(m.workId) : api.kill(m.id)); if (r?.left?.length) toast(t('kill.left', { where: r.left.join(', ') }), 6000); } catch (e) { S.missions.set(m.id, m); drawBoard(); toast(e.message); return; } // refused: it stays
   boardEmpty();
@@ -412,7 +394,7 @@ async function introduceLog() {
   introduceLog.done = true;
   await settle(world.approach('expert'), 6000);
   if (S.view || $('.callout')) return;
-  const line = voice('expert', 'logbook');
+  const line = t('log.intro');
   world.setMood('expert', 'alert');
   document.body.append(h('aside', { class: 'callout', 'data-who': 'expert', role: 'status' }, portrait('expert'),
     h('p', {}, h('b', {}, person('expert').name), ' ', line), h('button', { type: 'button', class: 'x', 'aria-label': t('close'), onclick: told }, '×')));

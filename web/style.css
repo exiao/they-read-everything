@@ -31,7 +31,7 @@ p.small { font-size: 14px; line-height: 1.4; color: var(--soft); }
 .name { font-size: 21px; line-height: 1; font-weight: 800; letter-spacing: -0.01em; }
 
 /* Anything you can press has the ink outline with its corners left out and a lip underneath. Text never does. */
-.panel, .btn, .engine, .option, .card, textarea, .say input {
+.panel, .btn, .engine, .card, textarea, .say input {
   border: 0; border-radius: 0;
   box-shadow: 0 calc(-1 * var(--edge)) 0 var(--ink), 0 var(--edge) 0 var(--ink), calc(-1 * var(--edge)) 0 0 var(--ink), var(--edge) 0 0 var(--ink);
 }
@@ -90,14 +90,6 @@ textarea:focus, .say input:focus { outline: 3px solid #3f7fd6; outline-offset: 2
 .in::before { content: ''; width: 10px; height: 10px; background: var(--teal); flex: none; }
 
 /* ---------- plan: two tap questions ---------- */
-.questions { display: grid; gap: 14px; }
-.questions:empty { display: none; }
-.q legend { font-size: 16px; font-weight: 700; line-height: 1.3; margin-bottom: 8px; }
-.options { display: flex; flex-wrap: wrap; gap: 10px; padding: 3px; }
-.option { --edge: 2px; min-height: 44px; padding: 8px 12px 9px; background: var(--card); border-bottom: 3px solid #e2d3b4; font-size: 15px; font-weight: 650; line-height: 1.2; text-align: left; cursor: pointer; }
-.option:hover { background: #fff; }
-.option[aria-checked=true] { background: var(--gold); border-bottom-color: var(--amber); }
-.option[aria-checked=true]::before { content: '✓ '; font-weight: 900; }
 
 /* ---------- open ---------- */
 .opening { padding: 24px 20px 20px; gap: 16px; overflow: visible; max-height: none; }

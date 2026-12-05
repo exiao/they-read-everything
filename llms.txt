@@ -1,6 +1,6 @@
 # How to be ambitious with AI, a game
 
-> A game that runs on the player's own computer. Their coding agent reads their last month of chats and proposes up to five unfinished missions for six teammates. The player kicks off or kills each card, answers a short plan's question, and keeps or redoes the result. At the end, "Teach my AI" can save six skills and a marked block for their agent.
+> A game that runs on the player's own computer. Their coding agent reads their last month of chats and proposes up to five unfinished missions for six teammates. The player kicks off or kills each card, hears a one-sentence plan, and keeps or redoes the result. At the end, "Teach my AI" can save six skills and a marked block for their agent.
 
 Source: https://github.com/exiao/they-read-everything
 

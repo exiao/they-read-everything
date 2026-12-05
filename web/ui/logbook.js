@@ -11,7 +11,7 @@ export function logbook(api, { at, sample = false, onClose } = {}) {
   const read = h('div', { class: 'log-read', tabIndex: -1 });
   const box = h('input', { type: 'search', class: 'log-search', placeholder: t('log.search'), 'aria-label': t('log.search'), enterkeyhint: 'search', autocomplete: 'off' });
   const el = h('section', { class: 'viewer logbook', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('log.title') },
-    h('header', { class: 'view-head' }, h('div', {}, h('h2', {}, t('log.title')), h('p', { class: 'small' }, t(sample ? 'log.sample' : 'log.local'))), button(t('view.close'), onClose, { kind: 'small', ic: 'close' })),
+    h('header', { class: 'view-head' }, h('div', {}, h('h2', {}, t('log.title')), sample && h('p', { class: 'small' }, t('log.sample'))), button(t('view.close'), onClose, { kind: 'small', ic: 'close' })),
     h('div', { class: 'log-body' }, h('div', { class: 'log-side' }, h('form', { role: 'search', onsubmit: (e) => { e.preventDefault(); find(box.value.trim()); } }, box), list), read));
   let asked = 0, open = null;
 

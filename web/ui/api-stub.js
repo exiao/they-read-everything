@@ -88,7 +88,6 @@ export function createStubApi() {
     keep: async (id) => ({ ...workOf(id), kept: true, landed: { kind: 'file', where: workOf(id).lands } }),
     redo: async (id, note) => { const v = (works.get(id)?.version || 1) + 1; works.set(id, workOf(id, v, note)); return { id, version: v }; },
     killWork: async () => ({ ok: true }),
-    stop: async () => ({ ok: true }),
     learned: async () => ({ lines: [{ who: 'investor', text: 'Check the export before the number goes on a slide.' }, { who: 'marketer', text: 'No emojis, ever, for Margo.' }, { who: 'engineer', text: 'Overlap means two lanes, not a colour.' }] }),
     teach: async () => ({ paths: ['~/.claude/skills/team-investor/SKILL.md', '~/.claude/CLAUDE.md'] }),
     sessions: async (q = '') => {
