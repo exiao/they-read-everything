@@ -120,9 +120,8 @@ async function check(url, format) {
         for (const k of [['Enter', 13], [' ', 32], ['ArrowLeft', 37], ['ArrowRight', 39], ['ArrowUp', 38]]) { for (const type of ['keyDown', 'keyUp']) await pg.send('Input.dispatchKeyEvent', { type, key: k[0], code: k[0] === ' ' ? 'Space' : k[0], windowsVirtualKeyCode: k[1], text: k[0] === ' ' ? ' ' : k[0] === 'Enter' ? '\r' : undefined }); await wait(60); }
         for (const type of ['mousePressed', 'mouseReleased']) await pg.send('Input.dispatchMouseEvent', { type, x: 720, y: 400, button: 'left', clickCount: 1 });
       }
-      await wait(format === 'motion' ? 2500 : 900);
+      await wait(900);
       picture = await pg.shot();
-      if (format === 'motion' && picture.equals(before)) pg.problems.add('Nothing moves: two pictures taken seconds apart are identical.');
       if (format === 'game' && picture.equals(before)) pg.problems.add('Nothing on screen changes when keys are pressed and the screen is clicked.');
     }
     // One flat colour compresses to almost nothing.

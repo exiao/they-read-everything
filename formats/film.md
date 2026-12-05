@@ -1,14 +1,9 @@
 ---
-id: film
-dim: 4
 label: Film
-file: film.html
-maxMinutes: 4
-makers: storyteller
 ---
 # Make: film
 
-A short film in one self-contained **`film.html`**, drawn by code, frame by frame. 15 to 24 seconds, 16:9. It is turned into an MP4 after you finish. It is for opening a meeting, or for sending to someone who will not read the document. It has a person in it, something happens to them, and the last picture is different from the first.
+A short film in one self-contained HTML file, named in the job, drawn by code, frame by frame. 15 to 24 seconds, 16:9. It is turned into an MP4 after you finish. It is for opening a meeting, or for sending to someone who will not read the document. It has a person in it, something happens to them, and the last picture is different from the first.
 
 ## The contract (the recorder depends on it)
 

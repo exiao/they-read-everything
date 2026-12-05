@@ -1,6 +1,6 @@
-# They Read Everything
+# How to be ambitious with AI, a game
 
-> A 2D game that runs on the player's own computer. Six AI teammates read the last 30 days of what the player typed to Claude Code, Codex or Gemini. Each one tells them one true thing about how they work, with a quote, and offers to make something real from it: a page, a film, a 3D world, a game. The player judges it and the teammates remember.
+> A game that runs on the player's own computer. Their coding agent reads their last month of chats and proposes up to five unfinished missions for six teammates. The player kicks off or kills each card, answers a short plan's question, and keeps or redoes the result. At the end, "Teach my AI" can save six skills and a marked block for their agent.
 
 Source: https://github.com/exiao/they-read-everything
 
@@ -10,12 +10,14 @@ These are setup steps for a coding agent working for the player. Do them in orde
 
 Say this in your own words, in a few lines:
 
-- The game reads chat logs on this computer: `~/.claude/projects`, `~/.codex/sessions` and `~/.gemini`, the last 30 days, only what they typed.
-- It takes out keys, tokens, passwords, emails and phone numbers it recognizes. Then it sends selected lines, the names of text files in their project folders, and the end of what their AI said before a line it quotes, to the AI they pick, through that AI's own command line tool and their own account. Nothing goes to the makers of the game.
-- It uses their plan: one reading and six short checks a day, plus one job for each thing they ask for.
-- It saves its files in `~/.ambition-team`. Deleting that folder starts over.
+- Reads local chat logs in `~/.claude/projects`, `~/.codex/sessions`, and `~/.gemini` for whichever agents the player leaves ticked. Only what they typed counts; pasted text is kept apart and never quoted. Keys, tokens, passwords, emails, and phone numbers are removed before anything is stored or sent.
+- Sends selected lines, project file names, and the AI's turn around each quoted line only to the agent the player picked, through its own CLI (`claude`, `codex`, `agy`, or `gemini`) and their own account. Nothing goes anywhere else, and the Logbook uploads or caches nothing.
+- Missions do real work in the player's projects. In a git repo, work commits to a new branch `team/<name>` in a separate worktree; the game never pushes and never touches their checkout or other branches (Keep leaves the branch; Kill deletes both, but never kept work or a branch with a commit the game did not make). Outside git, files are built in `~/.ambition-team/work/` and Keep copies them under a new name without overwriting. Gemini writes code as a patch file.
+- Limits agent access while working: Claude reads and writes only its work folder or worktree and reads one project folder (no shell, no web); Codex gets a work-folder shell with no network and no keys; Gemini touches no files and returns text. Made pages run in a sealed frame on a second local port with no network (known gap: Chrome resolves an address name before blocking navigation).
+- Uses the player's own coding-agent plan: one reading of the month, one quick check per mission, one quick call per plan, and one job per mission, with up to three running at once.
+- Keeps all state in `~/.ambition-team` (or `TEAM_HOME` if set), which they can delete to start over. Writes elsewhere only if they click "Teach my AI", which adds six skills (`~/.claude/skills/team-<id>/` or Codex/Gemini equivalent) and one marked block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, or `~/.gemini/GEMINI.md`, never replacing a file it did not write or one they edited.
 
-Ask whether to start with their own chats or with a made-up sample month (`--sample`). The sample also uses their AI, but reads none of their chats.
+Ask whether to start with their own chats or with a made-up sample month (`--sample`). The sample also uses their AI, but reads none of their chats; its "Teach my AI" writes only the six skills.
 
 ## 2. Check the computer
 

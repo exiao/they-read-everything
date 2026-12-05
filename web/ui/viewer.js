@@ -1,39 +1,57 @@
-// Puts a made thing on screen: text, a wall of sorted cards, a film, or a page in a sealed frame.
+// Puts a delivered thing on screen: a doc, a table, a code change, a film, or a page or game in a sealed frame.
 import { h } from './dom.js';
 import { t } from './copy.js';
 
-export function renderWork(work) {
-  if (work.format === 'words') return work.text?.trim() ? h('div', { class: 'sheet-wrap', tabIndex: 0 }, h('article', { class: 'sheet' }, markdown(work.text))) : empty(work);
-  if (work.format === 'labels') {
-    const data = parse(work.data ?? work.text);
-    return data?.rows?.length ? wall(data) : empty(work);
-  }
-  if (!work.url) return empty(work);
-  if (/\.(mp4|webm)(\?|$)/.test(work.url))
-    return h('video', { class: 'film', src: work.url, autoplay: true, loop: true, muted: true, playsInline: true, controls: true, onerror: (e) => e.target.replaceWith(note(t('view.gone'))) });
-  // Generated code: no same-origin, no forms, no popups. It cannot see the game.
-  return h('iframe', { class: 'frame', src: work.url, title: work.title, sandbox: 'allow-scripts allow-pointer-lock', allow: 'fullscreen', onload: (e) => e.target.focus({ preventScroll: true }) });
-}
-const note = (text) => h('p', { class: 'viewer-note' }, text);
-const empty = (work) => note(t('view.unread', { name: work.makerName || '' }));
-const parse = (d) => { if (typeof d !== 'string') return d; try { return JSON.parse(d); } catch { return null; } };
+export const kindOf = (w) => w.kind || w.deliverable?.kind || 'doc';
 
-function wall(d) {
-  const groups = (d.labels || []).map((l) => ({ ...l, rows: d.rows.filter((r) => r.label === l.name) }));
-  const named = new Set(groups.map((g) => g.name));
-  const loose = d.rows.filter((r) => !named.has(r.label));
-  if (loose.length) groups.push({ name: t('view.loose'), rows: loose });
-  return h('div', { class: 'wall-wrap', tabIndex: 0 },
-    h('div', { class: 'wall' },
-      h('header', { class: 'wall-head' }, h('h2', {}, d.title), d.question && h('p', {}, d.question)),
-      d.takeaway && h('p', { class: 'wall-takeaway' }, d.takeaway),
-      h('div', { class: 'wall-cols' }, groups.filter((g) => g.rows.length).map((g) =>
-        h('section', { class: 'wall-col' },
-          h('h3', {}, g.name, h('span', { class: 'count' }, String(g.rows.length))),
-          g.means && h('p', { class: 'means' }, g.means),
-          g.do && h('p', { class: 'do' }, g.do),
-          h('ul', {}, g.rows.map((r) => h('li', {}, h('p', { class: 'item' }, r.item), r.why && h('p', { class: 'why' }, r.why), r.source && h('p', { class: 'source' }, r.source))))))),
-      d.notSorted && h('p', { class: 'wall-rest' }, d.notSorted)));
+export function renderWork(work) {
+  const kind = kindOf(work);
+  if (kind === 'doc' && work.text?.trim()) return h('div', { class: 'sheet-wrap', tabIndex: 0 }, h('article', { class: 'sheet' }, markdown(work.text)));
+  if (kind === 'table') { const rows = work.data?.rows ? [work.data.columns || Object.keys(work.data.rows[0] || {}), ...work.data.rows.map((r) => (Array.isArray(r) ? r : Object.values(r)))] : csv(work.text || ''); if (rows.length) return grid(rows); }
+  // A change to something a page shows: try the page first, the change one tap away.
+  if (kind === 'code' && work.url && work.diff) return tabs([[t('view.try'), () => frame(work)], [t('view.change'), () => diff(work.diff)]]);
+  if (kind === 'code' && (work.diff || work.text)) return diff(work.diff || work.text);
+  if (!work.url) return h('p', { class: 'viewer-note' }, t('view.empty'));
+  if (/\.(mp4|webm)(\?|$)/.test(work.url))
+    return h('video', { class: 'film', src: work.url, autoplay: true, loop: true, muted: true, playsInline: true, controls: true, onerror: (e) => e.target.replaceWith(h('p', { class: 'viewer-note' }, t('view.empty'))) });
+  return frame(work);
+}
+// Generated code: no same-origin, no forms, no popups. It cannot see the game.
+const frame = (work) => h('iframe', { class: 'frame', src: work.url, title: work.title, sandbox: 'allow-scripts allow-pointer-lock', allow: 'fullscreen', onload: (e) => e.target.focus({ preventScroll: true }) });
+function tabs(list) {
+  const stage = h('div', { class: 'tab-stage' }), bar = h('div', { class: 'tabs', role: 'tablist' });
+  const show = (i) => { for (const [n, b] of [...bar.children].entries()) b.setAttribute('aria-selected', String(n === i)); stage.replaceChildren(list[i][1]()); };
+  bar.append(...list.map(([label], i) => h('button', { type: 'button', role: 'tab', class: 'tab', onclick: () => show(i) }, label)));
+  show(0);
+  return h('div', { class: 'tabbed' }, bar, stage);
+}
+
+// A table as a table, first row as its head.
+function grid([head, ...rows]) {
+  const n = head.map((_, i) => rows.every((r) => !r[i] || /^[-+]?[$£€]?[\d.,]+%?$/.test(r[i].trim()))); // numbers line up on the right
+  return h('div', { class: 'sheet-wrap', tabIndex: 0 }, h('div', { class: 'sheet wide table' }, h('table', {},
+    h('thead', {}, h('tr', {}, head.map((c, i) => h('th', { class: n[i] ? 'n' : '' }, c)))),
+    h('tbody', {}, rows.map((r) => h('tr', {}, head.map((_, i) => h('td', { class: n[i] ? 'n' : '' }, r[i] ?? ''))))))));
+}
+// CSV with quoted fields, as spreadsheets write it.
+export function csv(text) {
+  const rows = [[]];
+  let cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push([]); }
+    else cell += c;
+  }
+  if (cell || rows.at(-1).length) rows.at(-1).push(cell);
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+// A unified diff, one line at a time, added and removed lines marked.
+function diff(text) {
+  return h('div', { class: 'sheet-wrap code', tabIndex: 0 }, h('pre', { class: 'diff' }, text.split('\n').map((l) =>
+    h('span', { class: /^(\+\+\+|---|diff |index )/.test(l) ? 'file' : l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '' }, l + '\n'))));
 }
 
 // Enough markdown for a finished piece of writing. Builds nodes, never HTML strings.

@@ -17,7 +17,7 @@ export const paint = (c, mouth, blink) => drawPortrait(c, c.dataset.who, blink ?
 // The title in the room's own pixel letters, thick, lit from above.
 export function logo(words) {
   const all = clean(words).split(' '), lines = [''];
-  const most = textWidth(clean(words)) > 70 ? Math.max(textWidth(clean(words)) * 0.6, ...all.map(textWidth)) : 999;
+  const most = textWidth(clean(words)) > 70 ? Math.max(textWidth(clean(words)) * 0.7, ...all.map(textWidth)) : 999;
   for (const w of all) { const next = (lines.at(-1) + ' ' + w).trim(); if (textWidth(next) > most) lines.push(w); else lines[lines.length - 1] = next; }
   const W = Math.max(...lines.map(textWidth)) * 3 + 8, LH = 29, H = lines.length * LH + 7, face = mk(W, H);
   lines.forEach((s, i) => {

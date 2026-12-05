@@ -55,3 +55,12 @@ test('JSON objects are read as they arrive', () => {
   assert.deepEqual(got, [{ a: 'x } " {' }, { b: { c: 1 } }, { d: 2 }]);
 });
 test('speech has no long dashes or markdown', () => assert.equal(speech('It is **late** \u2014 go home'), 'It is late, go home'));
+test('a quoted password goes whole, spaces and all', () => {
+  for (const s of ['password = "correct horse battery staple" ok', "the passphrase is 'correct horse battery staple'", 'DB_PASSWORD: `correct horse battery staple`']) {
+    const out = redact(s); for (const w of ['correct', 'horse', 'battery', 'staple']) assert.ok(!out.includes(w), out);
+  }
+  assert.equal(redact('the password is wrong on the login page'), 'the password is wrong on the login page');
+});
+test('a rule is redacted before it is put in speech form, so no quote or backtick it loses lets a password through', () => {
+  for (const r of ['Keep it short; the password is `correct horse battery`', 'Use **password: "correct horse battery"**']) assert.doesNotMatch(speech(redact(r), 120), /horse|battery/, r);
+});

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createGame } from '../server/game.mjs';
 import { startProcess, killGroup, childEnv, run } from '../server/engines.mjs';
 import { kitFiles, writeKit } from '../server/kit.mjs';
-import { checkLabels, fileFromAnswer, doneLine } from '../server/make.mjs';
+import { fileFromAnswer, doneLine, parseCsv, unsaid, forAgent, onlyKind } from '../server/make.mjs';
 import { forbidden, portable, seal } from '../server/seal.mjs';
 import { readMade, putMade } from '../server/web.mjs';
 import { fakeHome } from './helper.mjs';
@@ -20,7 +20,7 @@ test('the two ports', async (t) => {
   const h = fakeHome(), file = h.put('.claude/projects/p/a.jsonl', `${JSON.stringify({ type: 'user', uuid: '1', timestamp: new Date().toISOString(), cwd: '/nowhere/shop', message: { content: 'hello there' } })}\n`);
   // A finished piece of work from an earlier day.
   const id = 'w0123456789';
-  h.put(`.ambition-team/work/${id}/work.json`, JSON.stringify({ id, who: 'designer', format: 'page', title: 'A page', state: 'ready', version: 1, madeAt: '2026-12-01', rulesUsed: [] }));
+  h.put(`.ambition-team/work/${id}/work.json`, JSON.stringify({ id, who: 'designer', kind: 'page', file: 'index.html', slug: 'a-page', mode: 'folder', title: 'A page', state: 'ready', version: 1, madeAt: '2026-12-01', rulesUsed: [] }));
   h.put(`.ambition-team/work/${id}/v1/index.html`, '<p>made</p>'); h.put(`.ambition-team/work/${id}/v1/.hidden.html`, 'no'); h.put('.ambition-team/work/outside.html', 'no');
   h.put('secret.html', 'no'); fs.symlinkSync(path.join(h.home, 'secret.html'), path.join(h.home, `.ambition-team/work/${id}/v1/link.html`));
   const g = await createGame({ home: h.home, quiet: true }), k = `?k=${g.token}`, json = { 'content-type': 'application/json' };
@@ -36,7 +36,7 @@ test('the two ports', async (t) => {
     for (const origin of ['https://evil.example', 'null', `http://127.0.0.1:${g.madePort}`]) assert.equal((await call(g.port, `/api/hello${k}`, { headers: { origin } })).code, 403, origin);
     assert.equal((await call(g.port, `/api/hello${k}`, { headers: { origin: `http://localhost:${g.port}`, host: `localhost:${g.port}` } })).code, 200);
     assert.equal((await call(g.port, `/api/engine${k}`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"id":"claude"}' })).code, 415);
-    assert.equal((await call(g.port, `/api/talk${k}`, { method: 'POST', headers: json, body: JSON.stringify({ text: 'x'.repeat(70000) }) })).code, 413);
+    assert.equal((await call(g.port, `/api/work/${id}/redo${k}`, { method: 'POST', headers: json, body: JSON.stringify({ note: 'x'.repeat(70000) }) })).code, 413);
   });
   await t.test('the game page cannot be framed or read outside its folder', async () => {
     for (const p of ['/../server.mjs', '/%2e%2e/server.mjs', '/..%2fserver.mjs', '/ui/%2e%2e/%2e%2e/SPEC.md', '/recorded/../../server.mjs']) assert.notEqual((await call(g.port, p)).code, 200, p);
@@ -70,9 +70,10 @@ test('the two ports', async (t) => {
   await t.test('odd requests', async () => {
     const post = (p, b) => call(g.port, `${p}${k}`, { method: 'POST', headers: json, body: JSON.stringify(b) });
     assert.equal((await call(g.port, `/api/%E0%A4%A${k}`)).code, 400);
-    assert.equal((await post(`/api/work/${id}/bigger`, { format: 'words' })).code, 400, 'words are not bigger than a page');
+    assert.equal((await post('/api/mission/knothere0000/plan', {})).code, 404, 'no mission that is not on the board');
     assert.equal((await post('/api/reads', { id: 'claude', on: false })).code, 200); assert.equal(JSON.parse((await call(g.port, `/api/hello${k}`)).body).engines.find((e) => e.id === 'claude').read, false); await post('/api/reads', { id: 'claude', on: true });
-    assert.equal((await post('/api/own', {})).code, 400);
+    for (const gone of ['/api/own', '/api/make', '/api/kit', `/api/work/${id}/bigger`, `/api/finding/${id}/wrong`]) assert.equal((await post(gone, {})).code, 404, gone);
+    assert.equal((await call(g.port, `/api/lines${k}`)).code, 404);
   });
   await t.test('the same game twice: the second one finds the first', async () => {
     await assert.rejects(createGame({ home: h.home, quiet: true }), { code: 'open', url: g.url });  });
@@ -86,8 +87,8 @@ test('the two ports', async (t) => {
   await t.test('TEAM_HOME: state, logs and skills all stay inside it', async () => {
     assert.ok(g.dir.startsWith(h.home)); assert.ok(fs.existsSync(path.join(h.home, '.ambition-team/memory.json')));
     assert.equal(JSON.parse((await call(g.port, `/api/hello${k}`)).body).engines.find((e) => e.id === 'claude').sessions, 1);
-    const files = JSON.parse((await call(g.port, `/api/kit${k}`)).body).files;
-    assert.equal(files.length, 6); assert.ok(files.every((f) => f.path.startsWith(h.home)));
+    const files = JSON.parse((await call(g.port, `/api/ending${k}`)).body).files;
+    assert.equal(files.length, 7, 'six skills and the instructions file'); assert.ok(files.every((f) => f.path.startsWith(h.home)));
     assert.equal(fs.readFileSync(file, 'utf8').includes('hello there'), true);
     process.env.TEAM_HOME = h.home; const g2 = await createGame({ quiet: true, sample: true }); delete process.env.TEAM_HOME;
     assert.ok(g2.dir.startsWith(h.home)); await g2.close();
@@ -99,15 +100,31 @@ test('skills: a file the game did not write, or they have changed, is never repl
   fs.symlinkSync(path.dirname(elsewhere), path.join(h.home, '.claude/skills/team-engineer'));
   const people = ['designer', 'engineer', 'marketer'].map((id) => ({ id, name: id, description: `"${id}": one`, body: 'Body', makes: ['page'] }));
   let rules = [{ text: 'Shorter.' }];
-  const o = { home: h.home, engine: 'claude', cast: { people, format: () => ({ label: 'Page', body: '# x\nOne page' }) }, store: { rules: () => rules } };
+  const o = { home: h.home, engine: 'claude', cast: { people, format: () => ({ label: 'Page', body: '# x\nOne page' }) }, store: { rules: () => rules, data: { rules: {} } } };
   const r = writeKit(o);
-  assert.equal(r.paths.length, 1); assert.equal(r.skipped.length, 2);
+  assert.equal(r.paths.filter((p) => p.endsWith('SKILL.md')).length, 1); assert.equal(r.skipped.length, 2);
   assert.equal(fs.readFileSync(mine, 'utf8'), 'my own designer'); assert.equal(fs.readFileSync(elsewhere, 'utf8'), 'linked');
   assert.match(fs.readFileSync(r.paths[0], 'utf8'), /^---\nname: team-marketer\n[\s\S]*Shorter\./);
   rules = [{ text: 'Longer.' }];
-  assert.equal(writeKit(o).paths.length, 1, 'its own file is brought up to date');
+  assert.equal(writeKit(o).paths.filter((p) => p.endsWith('SKILL.md')).length, 1, 'its own file is brought up to date');
   assert.ok(kitFiles(o)[2].text.includes('Longer.')); assert.ok(!kitFiles({ ...o, sample: true })[2].text.includes('Longer.'), 'what somebody made up taught them stays in the sample');
-  fs.appendFileSync(r.paths[0], '\nmy own line\n'); assert.equal(writeKit(o).paths.length, 0); assert.match(fs.readFileSync(r.paths[0], 'utf8'), /my own line/);
+  fs.appendFileSync(r.paths[0], '\nmy own line\n'); assert.equal(writeKit(o).paths.filter((p) => p.endsWith('SKILL.md')).length, 0); assert.match(fs.readFileSync(r.paths[0], 'utf8'), /my own line/);
+  h.done();
+});
+test('AGENTS.md lines: only the game\'s own block is ever added or replaced', () => {
+  const h = fakeHome(), file = h.put('.codex/AGENTS.md', '# Mine\nNever push.'), people = [{ id: 'engineer', name: 'Kit', description: 'd', body: 'B', makes: ['code'] }];
+  const store = { rules: () => [], data: { rules: { engineer: [{ text: 'Phones first.' }] } } }, o = { home: h.home, engine: 'codex', cast: { people, format: () => ({ label: 'Code', body: 'x' }) }, store };
+  assert.ok(writeKit(o).paths.includes(file));
+  const once = fs.readFileSync(file, 'utf8');
+  assert.match(once, /^# Mine\nNever push\.\n\n<!-- ambition-team start [0-9a-f]{12} -->\n## My team\n[\s\S]*team-engineer \(Kit: code\)[\s\S]*- Phones first\. \(Kit\)\n<!-- ambition-team end -->\n$/);
+  store.data.rules.engineer.push({ text: 'Smaller diffs.' }); writeKit(o);
+  const twice = fs.readFileSync(file, 'utf8');
+  assert.equal(twice.match(/ambition-team start/g).length, 1, 'replaced, not added again'); assert.match(twice, /^# Mine\nNever push\./); assert.match(twice, /Smaller diffs/);
+  fs.writeFileSync(file, twice.replace('Smaller diffs.', 'Smaller diffs, I said.')); store.data.rules.engineer.push({ text: 'Third.' });
+  assert.ok(!writeKit(o).paths.includes(file), 'a block they edited is theirs'); assert.match(fs.readFileSync(file, 'utf8'), /I said/);
+  fs.rmSync(file); fs.symlinkSync(h.put('dotfiles/AGENTS.md', 'linked'), file);
+  assert.ok(!writeKit(o).paths.includes(file)); assert.equal(fs.readFileSync(path.join(h.home, 'dotfiles/AGENTS.md'), 'utf8'), 'linked');
+  assert.equal(kitFiles({ ...o, sample: true }).some((f) => f.kind === 'agents'), false, 'the sample never writes in their instructions');
   h.done();
 });
 
@@ -132,26 +149,23 @@ test('a child agent gets the basics and its own sign-in, nothing else', () => {
 test('made pages: the ways round the seal are named, and gone from what is served', () => {
   const bad = '<!doctype html>\n<html><head><link rel="preconnect" href="//x"><meta http-equiv="refresh" content="0;//x"></head><iframe srcdoc="x"></iframe><script>new RTCPeerConnection()</script>';
   assert.deepEqual(forbidden(bad), ['<link>', '<iframe>', 'RTCPeerConnection']); assert.deepEqual(forbidden('<p>a link in a frame</p>'), []);
-  const s = seal(bad); assert.doesNotMatch(s, /<link|<iframe srcdoc|http-equiv="refresh/); assert.match(seal('<p>x</p><script>el.textContent = "<iframe>"</script>'), /"<iframe>"/, 'words in a script stay as written'); assert.equal(s.split('\n').length, bad.split('\n').length, 'line numbers in errors stay right');
+  const s = seal(bad); assert.doesNotMatch(s, /<link|<iframe srcdoc|http-equiv="refresh/); assert.doesNotMatch(seal('<!-- <script> --><iframe srcdoc="x"></iframe><!-- </script> --><i title="<script>"></i><frame><i title="</script>"></i>'), /<i?frame/, 'also between things that only look like scripts'); assert.equal(s.split('\n').length, bad.split('\n').length, 'line numbers in errors stay right');
   assert.match(portable('<!doctype html><p>"a" & b</p>', 'T <x>'), /Content-Security-Policy[^>]*connect-src 'none'[\s\S]*sandbox="allow-scripts allow-pointer-lock"[\s\S]*&quot;a&quot; &amp; b/);
 });
 
 test('a redo that fails leaves the version they had', async () => {
   const h = fakeHome(), id = 'w0123456789';
-  h.put(`.ambition-team/work/${id}/work.json`, JSON.stringify({ id, who: 'marketer', format: 'words', title: 'A text', brief: 'b', state: 'working', version: 2, kept: false, rulesUsed: [], good: { state: 'ready', version: 1, kept: true, summary: 'The first one.', rulesUsed: [] } }));
-  h.put(`.ambition-team/work/${id}/v1/work.md`, 'the good one');
+  h.put(`.ambition-team/work/${id}/work.json`, JSON.stringify({ id, who: 'marketer', kind: 'doc', file: 'a-text.md', slug: 'a-text', mode: 'folder', title: 'A text', brief: 'b', state: 'working', version: 2, kept: false, rulesUsed: [], good: { state: 'ready', version: 1, kept: true, summary: 'The first one.', rulesUsed: [] } }));
+  h.put(`.ambition-team/work/${id}/v1/a-text.md`, 'the good one');
   const g = await createGame({ home: h.home, quiet: true }), [w] = g.works.list();
   assert.deepEqual([w.state, w.version, w.kept, w.text], ['ready', 1, true, 'the good one']);
   const c = g.works.copy(id); assert.deepEqual([c.name, String(c.body)], ['a-text.md', 'the good one']);
   await g.close(); h.done();
 });
 
-test('labels: rows that are not in the source do not get through', () => {
-  const d = { title: 'T', labels: [{ name: 'Left over this' }, { name: 'Loud' }], rows: [['"Deposit, please"', 'Left over this'], ['cheaper for small salons\u2026', 'loud'], ['Reminder by text', 'Loud'], ['my dog ate it', 'Loud'], ['We want an AI chatbot', 'Loud'], ['x', 'No such label']].map(([item, label]) => ({ item, label })) };
-  const source = '1,"Deposit, please"\n2,Cheaper for small salons and so on\n3,reminder by text\n4,My dog ate it';
-  const r = checkLabels(JSON.stringify(d), source, true);
-  assert.equal(r.data.rows.length, 4); assert.equal(r.data.rows[1].label, 'Loud'); assert.equal(r.problems.length, 2);
-  assert.match(checkLabels('{', '').problems[0], /not valid JSON/);
+test('tables and say: comments', () => {
+  assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, y","say ""hi""\n there"\n\n1,2'), { columns: ['a', 'b'], rows: [['x, y', 'say "hi"\n there'], ['1', '2']] });
+  assert.equal(unsaid('<p>\n  <!-- say: The towels first. -->\n<b>x</b><script>/* say: Fast. */ go()</script>'), '<p>\n<b>x</b><script>go()</script>');
 });
 test('answers that carry the file inside', () => {
   assert.equal(fileFromAnswer('ok\n<<<FILE index.html\n<p>a</p>\nFILE>>>\nDONE {"summary":"s"}', 'index.html'), '<p>a</p>');
@@ -159,10 +173,23 @@ test('answers that carry the file inside', () => {
   assert.equal(doneLine('DONE {bad\nDONE {"summary":"s","rulesUsed":[1]}').summary, 's');
 });
 
-test('two folders with the same name are never read as one', async () => {
-  const { countFacts } = await import('../server/facts.mjs');
-  const ask = (id, p) => ({ id, t: '2026-12-01T10:00:00Z', engine: 'claude', project: 'dashboard', path: p, sessionId: id, text: 'fix the chart on it', form: 'words' });
-  const of = (...l) => countFacts(l, l.map((a) => ({ id: a.id, asks: 1 })), l.map((a) => ({ asks: [a] }))).projects[0].path;
-  assert.equal(of(ask('1', '/a/dashboard'), ask('2', '/b/dashboard')), null);
-  assert.equal(of(ask('1', '/a/dashboard'), ask('2', '/a/dashboard')), '/a/dashboard');
+test('the seal comes before every byte of the page, whatever its start looks like, here and in the hosted build', () => {
+  const head = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">';
+  for (const start of ['<!-- a --!><script>first()</script><!-- b -->', '<!--><script>first()</script><!-- -->', '<!-- x -- ><script>first()</script>-->', '']) {
+    for (const h of ['', head]) {
+      const s = seal(`${start}<!doctype html><p>page</p>`, h);
+      assert.ok(s.startsWith(`<!doctype html>${h}<script>`), start); assert.ok(s.indexOf('first()') < 0 || s.indexOf('first()') > s.indexOf('</script>'), 'the guard runs first');
+    }
+  }
+});
+test('what goes back to the agent from the check has no address and no secret, only the kind and its own file and line', () => {
+  const own = 'http://127.0.0.1:5555/m/w0123456789/abcdefghijklmnopqrstuvwx/v2/';
+  const s = forAgent(`Error: fetch https://user:pw@api.private-corp.example/v1/x?token=abc failed at ${own}try.html:12:5; file:///Users/sam/secret/plan.md; ws://localhost:3000/live; data:text/html,hi; api_key="abc def ghi"`, own);
+  assert.doesNotMatch(s, /private-corp|token|user:pw|Users\/sam|3000|abc def|127\.0\.0\.1|w0123456789/);
+  assert.match(s, /\[an address on the internet\]/); assert.match(s, /try\.html:12:5/); assert.match(s, /\[a file on this computer\]/); assert.match(s, /\[an address on this computer\]/); assert.match(s, /\[a data: address\]/);
+});
+test('of an exception only its type and line go to the agent: none of its words', () => {
+  assert.equal(onlyKind('Error: TypeError: cannot read the salary of Margo Fischer (line 12)'), 'Error: TypeError (line 12)');
+  assert.equal(onlyKind('Error: our Q3 layoffs list is private (line 3)'), 'Error: Error (line 3)');
+  assert.doesNotMatch(onlyKind('console.error: Margo Fischer 4111'), /Margo|4111/); assert.doesNotMatch(onlyKind('renderFrame(3): secret plan'), /secret/);
 });

@@ -1,61 +1,56 @@
-# They Read Everything
+# How to be ambitious with AI
 
-A 2D game on top of your own coding agent. Six AI teammates read your last month of chats with Claude Code, Codex or Gemini. Each walks up, tells you one true thing about how you worked, in your own words, and offers to make something real from it. You judge it, or carry it to somebody who makes it bigger. They remember.
+A game that plays out the article "How to be more ambitious with AI": delegate instead of doing it yourself, give agents your context, confirm their understanding, use several focused agents at once, and build improvement loops. Six teammates live in a top-down tile world and take on real unfinished work from your last month of chats: Ines (designer), Omar (investor), Kit (engineer), Dot (marketer), Milo (storyteller), and Wren (subject expert).
 
 ## Run it
 
 Paste this into Claude Code, Codex or Gemini:
 
 ```
-Open https://they-read-everything.surge.sh/llms.txt and follow the instructions to set up They Read Everything on my computer.
+Open https://they-read-everything.surge.sh/llms.txt and follow the instructions to set up How to be ambitious with AI, a game, on my computer.
 ```
 
 Or do it yourself:
 
 ```bash
-node server.mjs            # your own chats, in the browser
-node server.mjs --sample   # a made-up product manager's month
+node server.mjs            # your own chats
+node server.mjs --sample   # a made-up month
 ```
 
-Node 20.11 or later (22.15 for Codex chats that are stored compressed), nothing to install. At least one of `claude`, `codex`, `agy` or `gemini` on the computer and signed in. With Chrome installed, made pages are opened and checked before you see them. With ffmpeg as well, films become mp4.
+The first command reads your own chats. The second plays a made-up product manager's month ("Nell"). Requires Node 20.11 or later (22.15 for Codex chats stored compressed), working `git`, and at least one of `claude`, `codex`, `agy`, or `gemini` installed and signed in. Nothing to install. Optional: Chrome (checks made pages first) and `ffmpeg` (turns films into mp4). Options: `--days 30`, `--port 4747`, `--no-open`, `--data <home folder>` to read another home's chats, and `TEAM_HOME=<folder>` to keep all state and writes in that folder.
 
-Options: `--days 30`, `--port 4747`, `--no-open`, `--data <home folder>` to read another home. `TEAM_HOME=<folder>` keeps all state, and the skills it writes, in that folder.
+## What happens
 
-## What it reads, and where it goes
+Your own agent reads your last month of chats. A board shows up to five missions from real unfinished work. Code checks every quote against your logs for date, project, and chat count. A quick call then reads each quoted chat to its end (how the AI ended that answer, every later line you typed, the AI's last words) and drops what was already done, withdrawn, or out of reach, and corrects what the records do not carry. A mission it cannot check, or one whose chat is too long to read whole, stays off the board. Each card names one teammate, cites your words, and gives a one-line reason saying what happened and what should have happened. It also says what it makes (doc, table, page, code, film, or game) and where it will land. Press **Kick off** or **Kill**. On Kick off, the teammate reads only the quoted lines and the two either side of each, and gives a one-sentence plan and at most one question you answer by tapping. **Go** opens once you have answered, and your agent does the work, up to three at once. Each job sees the last eight pieces the others handed over and, of each doc or table you kept, the first 4,000 characters (redacted); what is further down a long kept file is not seen. When it lands, **Keep** it or **Redo** with a note; the lasting part of the note becomes a rule for next time. A code change to a page opens as **Try it**, with the change one tap away. Tap any teammate, in the room or in the row of faces on the board, to type a new request, which becomes a card. Work you started stays on the board through a new reading until you keep or kill it. A corner icon opens the Logbook to read your local chats turn by turn (tool calls folded), search what you typed, and jump from any quote to its exact turn. When you are done, **Teach my AI** writes six skills and a short marked block of lines for your agent. In the sample it writes only the six skills, without Nell's rules, and shows the command to play your own month.
 
-| | |
-|---|---|
-| Reads | `~/.claude/projects`, `~/.codex/sessions`, `~/.gemini`, for the AIs you leave ticked. Only what you typed counts; what you pasted in is kept apart and never quoted as yours. |
-| Takes out first | Keys, tokens, passwords, emails, phone numbers. |
-| Sends | The strongest of those lines, the names of the text files in their project folders, and, for the few lines that are about to be quoted, the end of what your AI said just before. To the AI you picked, through its own command line tool. Nowhere else. |
-| Project folders | Only when you leave the switch on, one folder for one job, read only, never `.env` or keys. Gemini cannot be held to one folder, so it gets the text of matching files instead. |
-| Keeps | `~/.ambition-team`: the reading, what you taught them, the made things. Delete it to start over. |
-| Writes elsewhere | Only "Take the team to your own AI": six skills, listed first. It never replaces a file it did not write. |
-| Made pages | Run in a sealed frame from a second port. Headers close the network; a script put first in every page takes away WebRTC, preconnect and child frames, which headers do not cover (`server/seal.mjs`, tried by `test/seal.mjs`). One gap is left: Chrome looks up the name of an address that a page tries to move to before it refuses the move. Saved copies carry the same seal. |
-| What the AI may touch | Claude: read and write its work folder, read the one project folder, no shell. Codex: a shell in the work folder, nothing of `/tmp` or your home, no network, and none of your environment's keys. Gemini: no files at all. |
+## Where the work lands
 
-Uses your own plan: one reading and six quick fact checks a day, then one job for each thing you ask for.
+In a git project, work commits to a new branch `team/<name>`, which the game never checks out. Each attempt (the first and every Redo) runs in a fresh worktree of its own in `~/.ambition-team/work/`, and the branch moves only if it is still where the attempt began. Once the work is committed, that worktree is removed with a plain `git worktree remove`, only if nothing else is in it. An attempt that fails or is interrupted leaves its worktree exactly as it was, and the card says where. The game never resets, cleans or force-removes anything, never pushes, and never changes your checkout or other branches. Keep leaves the branch; kept work cannot be killed, and a branch that was ever kept stays, also after a Redo. Kill deletes the branch the way `git branch -D` does (never one checked out in any worktree) and only while every commit on it is the game's. A clean or smudge filter your git config sets for the repo (git-lfs is one) runs as it does for any checkout; hooks, signing and diff tools do not. In a non-git folder, files are made in `~/.ambition-team/work/`, and Keep copies them into your folder under a new name, never overwriting. With no folder, files stay in `~/.ambition-team/work/`. With Gemini, code becomes a patch file.
 
-Only one game runs per state folder; starting it again opens the one that is running. A game that was killed hard has its agents and private temp files cleared up by the next start.
+## What it reads and where it goes
 
-## How a finding stays true
-
-Code checks that the quote was typed by you and not pasted, and takes its date, project and count from the log; lengths of time come from the clock. Then a second quick call (`prompts/check.md`) reads each cited line beside what the AI had just said and what you typed next, and corrects or drops whatever the records do not carry. "That's not right" with what is true gets an answer and a corrected claim (`prompts/correct.md`); left blank, it removes the claim for good. What you have heard is not told again.
+| Topic | What happens |
+| --- | --- |
+| Reads | `~/.claude/projects`, `~/.codex/sessions`, and `~/.gemini` for ticked agents. Only what you typed counts; pasted text is kept apart and never quoted as yours. |
+| Strips first | Keys, tokens, passwords, emails, and phone numbers are removed before anything is stored or sent. |
+| Sends | Selected lines, project file names, and the AI's turns around a quote go only to the agent you picked, through its own CLI and your own account. Nowhere else. The Logbook uploads and caches nothing. Docs, tables and changes are shown redacted too. |
+| While working | Claude reads and writes only its work folder or worktree and reads one project folder (no shell, no web). Codex gets a shell limited to the work folder (no network, no keys). Gemini touches no files and returns the finished file as text. |
+| Made pages | Run in a sealed frame on a second local port with no network. A page that writes a frame, link or WebRTC goes back to its maker. Known gap: Chrome looks up the name of an address a page tries to move to before refusing the move. |
+| Your plan | Uses your own plan: one reading, one quick check per mission, one quick call per plan, and one job per mission. |
+| State and writes | State lives in `~/.ambition-team` (delete it to start over). Writes elsewhere only on **Teach my AI**: six skills (`~/.claude/skills/team-<id>/` or Codex/Gemini equivalent) and one marked block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, or `~/.gemini/GEMINI.md`. Never replaces a file it did not write or one you edited. |
 
 ## Change it
 
-- **How someone thinks or talks:** `people/<id>.md`. `focus` picks which of your lines they see, `makes` what they can make.
-- **How good a form has to be:** `formats/<id>.md`. The first of its `makers` gets it when a piece goes bigger.
-- **A new person:** the file in `people/`, the same line in `web/ui/people.js`, their look in `web/world/people.js` and `portrait.js`, a desk in `web/world/room.js`, their lines in `web/copy.json`.
-- **A new form:** the file in `formats/`, its name in `server/cast.mjs` and `web/ui/people.js`, where it hangs in `setWork` (`web/world/world.js`), two words in `copy.json`.
-- **Everything the game says:** `web/copy.json`.
+Edit people in `people/<id>.md` (how they think and talk; `makes` says what they make), forms in `formats/<id>.md`, prompts in `prompts/*.md`, and everything the game says in `web/copy.json`.
 
 ## Check it
 
 ```bash
-node --test test/*.test.mjs   # redaction, log reading, truth checks, ports, limits
-node test/seal.mjs            # every way out of a made page that we know of, in the frame, the check and a saved copy
+node --test test/*.test.mjs
+node test/seal.mjs
 ```
 
+The first checks redaction, log reading, mission checks against logs, worktree and branch safety, no overwrite on Keep, and the viewer. The second checks every known way out of a made page.
 
-Memory follows Park et al., [Generative Agents](https://arxiv.org/abs/2304.03442).
+
+The team's memory and top-down tile-world look (each person with a name and an emoji for what they are doing now) follow Park et al., [Generative Agents](https://arxiv.org/abs/2304.03442).

@@ -57,7 +57,7 @@ export function sendFile(req, res, file, headers = {}, made = null) {
   let from = 0, to = size - 1, code = 200;
   if (m && (m[1] || m[2])) { // video players ask for pieces
     from = m[1] ? +m[1] : Math.max(0, size - +m[2]); to = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
-    if (from > to) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+    if (from > to) { if (made) fs.closeSync(made.fd); res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
     code = 206; h['content-range'] = `bytes ${from}-${to}/${size}`;
   }
   res.writeHead(code, { ...h, 'content-length': size ? to - from + 1 : 0 });

@@ -5,7 +5,9 @@ import { redact } from './text.mjs';
 import { retrieve } from './memory.mjs';
 
 const SECRETISH = /^\.|secret|credential|password|token|\.(?:pem|key|p12)$|^id_(?:rsa|ed25519)|^hosts\.yml$/i;
-const SKIP = /^(?:node_modules|dist|build|vendor|Pods|venv|target)$/, TEXT = /\.(?:md|txt|csv|tsv|json|html|yml|yaml|vtt|srt|log)$/i;
+const SKIP = /^(?:node_modules|dist|build|vendor|Pods|venv|target|coverage|__pycache__|DerivedData)$/;
+// Text a person or an AI can read: writing, data, and code.
+const TEXT = /\.(?:md|txt|csv|tsv|json|html|yml|yaml|vtt|srt|log|js|mjs|cjs|jsx|ts|tsx|css|scss|py|rb|go|rs|swift|kt|java|sql|sh|toml|xml|svelte|vue|php|c|h|cc|cpp|cs)$/i;
 /** fn(path, name): return false to stop. */
 function walk(dir, depth, fn, d = dir) {
   let list = []; try { list = fs.readdirSync(d, { withFileTypes: true }); } catch { return true; }
@@ -17,7 +19,7 @@ function walk(dir, depth, fn, d = dir) {
   return true;
 }
 /** Names only, for the reading: what they already had. */
-export function fileNames(dir, max = 24) { const out = []; walk(dir, 2, (p, n) => { out.push(redact(n)); return out.length < max; }); return out; }
+export function fileNames(dir, max = 24, depth = 2) { const out = []; walk(dir, depth, (p, n) => { out.push(redact(n)); return out.length < max; }); return out; }
 export function folderTexts(dir) {
   let total = 0; const out = [];
   walk(dir, 5, (p, name) => { try { const s = fs.statSync(p); if (s.size < 2e6) { out.push({ name, text: fs.readFileSync(p, 'utf8'), t: s.mtime.toISOString() }); total += s.size; } } catch { /* unreadable */ } return out.length < 3000 && total < 3e7; });

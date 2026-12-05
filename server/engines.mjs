@@ -100,7 +100,9 @@ const ADAPTERS = {
       if (tools === 'make') {
         // Writes: the work folder only. Reads: the work folder and, if the player said yes, one project folder. Everything else is refused (checked by hand against 2.1.337).
         const dirs = readDirs.flatMap((d) => [...new Set([path.resolve(d), abs(d)])]);
-        const deny = [...SECRET_FILES.map((f) => `Read(//**/${f})`), ...dirs.flatMap((d) => [`Edit(/${d}/**)`, `Write(/${d}/**)`])];
+        // In a worktree, .git is the server's: the agent edits files, the server commits.
+        const own = [...new Set([path.resolve(cwd), abs(cwd)])].flatMap((d) => [`Edit(/${d}/.git)`, `Write(/${d}/.git)`, `Edit(/${d}/.git/**)`, `Write(/${d}/.git/**)`]);
+        const deny = [...SECRET_FILES.map((f) => `Read(//**/${f})`), ...dirs.flatMap((d) => [`Edit(/${d}/**)`, `Write(/${d}/**)`]), ...own];
         args.push('--tools', 'Read,Write,Edit,Glob,Grep', '--permission-mode', 'acceptEdits', '--settings', JSON.stringify({ permissions: { deny } }));
         if (dirs.length) args.push('--add-dir', ...dirs);
       } else args.push('--tools', '');
@@ -132,7 +134,9 @@ const ADAPTERS = {
         // write the work folder, read system basics and one allowed project folder, no network, no secrets files.
         const fsRules = { ':minimal': 'read', ':project_roots': { '.': 'write' } };
         for (const d of ['/tmp', '/private/tmp', '/var/tmp', os.tmpdir(), abs(os.tmpdir())]) fsRules[d] = 'none'; // other programs keep private files there
-        for (const d of readDirs.map(abs)) { fsRules[d] = 'read'; for (const f of SECRET_FILES) fsRules[`${d}/**/${f}`] = 'none'; }
+        for (const d of readDirs.map(abs)) fsRules[d] = 'read';
+        for (const d of [...readDirs.map(abs), abs(cwd)]) for (const f of SECRET_FILES) fsRules[`${d}/**/${f}`] = 'none'; // a worktree holds whatever they committed
+        fsRules[path.join(abs(cwd), '.git')] = 'read'; // in a worktree, .git is the server's
         const toml = (v) => typeof v === 'string' ? JSON.stringify(v) : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(',')}}`;
         args.push('-c', 'shell_environment_policy.inherit="core"', '-c', 'default_permissions="team"', '-c', `permissions.team.filesystem=${toml(fsRules)}`);
       } else args.push('-s', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec');

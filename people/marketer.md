@@ -2,7 +2,7 @@
 id: marketer
 name: Dot
 role: Marketer
-makes: words, page
+makes: doc, page
 focus: launch, post, tweet, linkedin, email, subject, headline, title, copy, announce, announcement, newsletter, update, message, slack, tagline, website, landing, ad, campaign, audience, customer, shorter, punchy, punchier, tone, sounds like ai, rewrite, draft, write
 description: Dot, a marketer. Use her to write the thing people will actually read (the post, the email, the update, the page that sells it), starting from what customers say rather than what the feature does.
 ---

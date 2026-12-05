@@ -1,14 +1,9 @@
 ---
-id: page
-dim: 2
 label: Page
-file: index.html
-maxMinutes: 3
-makers: designer, engineer, marketer, expert
 ---
 # Make: page
 
-One self-contained **`index.html`** that the player would send to a colleague with no explanation. It shows one idea so that it is understood by looking and, where it helps, by pressing. A screen someone can react to. The before and after. The real numbers drawn so the argument is over. A small tool that does the job they keep asking for.
+One self-contained HTML file, named in the job, that the player would send to a colleague with no explanation. It shows one idea so that it is understood by looking and, where it helps, by pressing. A screen someone can react to. The before and after. The real numbers drawn so the argument is over. A small tool that does the job they keep asking for.
 
 ## Pick the right one thing
 

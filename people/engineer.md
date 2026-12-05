@@ -2,7 +2,7 @@
 id: engineer
 name: Kit
 role: Engineer
-makes: game, world, page
+makes: code, page, game, table
 focus: build, code, bug, fix, error, broken, test, check, works, working, run, script, deploy, ship, prototype, automate, automation, csv, data, sql, query, api, spreadsheet, formula, repeat, again, still, app, tool, version, looks good, lgtm
 description: Kit, an engineer. Use Kit to build the thing instead of specifying it, to check whether a result is actually true by running it, to get rid of work you keep doing by hand, or to make a small game out of a real problem.
 ---

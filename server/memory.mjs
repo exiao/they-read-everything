@@ -41,11 +41,13 @@ export function retrieve(memories, { focus = [], topic = '', now = new Date().to
   return out;
 }
 
-/** What happened in the game: rules they earned, things kept, sent back, said, or called wrong. */
+/** What happened in the game: rules they earned, missions started, kept, killed. */
 export function createStore(dir) {
   const file = path.join(dir, 'memory.json');
-  const d = { rules: {}, memories: [], wrong: [], told: [], offers: {}, talks: {}, engine: null, skip: [], ending: null, ...readJson(file, {}) };
+  const d = { rules: {}, memories: [], killed: [], started: [], engine: null, skip: [], ending: null, ...readJson(file, {}) };
   const save = () => writeJson(file, d);
+  const same = (a, b) => a.quote === b.quote || a.title.toLowerCase() === b.title.toLowerCase();
+  const note = (m) => ({ title: m.title, quote: m.quote?.text ?? m.quote, at: new Date().toISOString() });
   const store = {
     data: d, dir, save,
     /** What they told this person, and what they told somebody else that holds for everybody. */
@@ -56,6 +58,11 @@ export function createStore(dir) {
       d.rules[who] = [...(d.rules[who] ?? []).filter((x) => x.text.toLowerCase() !== t.toLowerCase()), r].slice(-20);
       save(); return { ...r, by: who };
     },
+    /** The rule a note became, said again as what holds for any piece. -> the rule as stored (redacted), or null when it was not there. */
+    replaceRule(who, from, to) {
+      const r = d.rules[who]?.find((x) => x.text === from), t = redact(squash(to)).slice(0, 300); if (!r || !t) return null;
+      d.rules[who] = d.rules[who].filter((x) => x === r || x.text.toLowerCase() !== t.toLowerCase()); r.text = t; save(); return t;
+    },
     shareRule(who, text) { const r = d.rules[who]?.find((x) => x.text === text); if (!r || r.all) return false; r.all = true; save(); return true; },
     /** who = null: the whole room knows. */
     remember(who, kind, text, importance = 6) {
@@ -64,12 +71,10 @@ export function createStore(dir) {
       save();
     },
     known: (who) => d.memories.filter((m) => !m.who || m.who === who),
-    addWrong(f, text) { d.wrong.push({ id: f.id, title: f.title, quote: f.quote, text: redact(squash(text)).slice(0, 300), at: new Date().toISOString() }); save(); },
-    isWrong: (f) => d.wrong.some((w) => w.id === f.id || w.quote === f.quote || w.title.toLowerCase() === f.title.toLowerCase()),
-    addTold(f) { if (!store.wasTold(f)) { d.told = [...d.told, { title: f.title, quote: f.quote, at: new Date().toISOString() }].slice(-60); save(); } },
-    wasTold: (f) => d.told.some((w) => w.quote === f.quote || w.title.toLowerCase() === f.title.toLowerCase()),
-    addOffer(o) { d.offers[o.id] = o; const ids = Object.keys(d.offers); for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete d.offers[id]; save(); return o; },
-    said(who, from, text) { d.talks[who] = [...(d.talks[who] ?? []), { from, text: redact(squash(text)).slice(0, 600), at: new Date().toISOString() }].slice(-16); save(); },
+    /** Killed: never on the board again, nor the same work in other words. Started: not offered twice. */
+    addKilled(m) { if (!store.isKilled(note(m))) { d.killed = [...d.killed, note(m)].slice(-100); save(); } },
+    isKilled: (m) => d.killed.some((k) => same(k, note(m))),
+    addStarted(m) { if (!d.started.some((k) => same(k, note(m)))) { d.started = [...d.started, note(m)].slice(-100); save(); } },
   };
   return store;
 }

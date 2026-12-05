@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { retrieve, createStore } from '../server/memory.mjs';
-import { weigh, countFacts, formAsked, oldLines } from '../server/facts.mjs';
-import { checkFinding, fixLengths, factCheck, revise } from '../server/read.mjs';
+import { weigh, countAsks } from '../server/asks.mjs';
+import { checkMission, factCheck, recordsOf, slugOf, landsFor } from '../server/read.mjs';
+import { checkQuestions, planStream } from '../server/plan.mjs';
 import { scanLogs } from '../server/logs.mjs';
 import { askLine } from '../server/prompts.mjs';
 import { loadCast } from '../server/cast.mjs';
-import { speechFilter } from '../server/talk.mjs';
+import { sessionOf } from '../server/sessions.mjs';
 import { fakeHome } from './helper.mjs';
 
-const ask = (id, text, day, sessionId = `s${id}`, project = 'shop') => ({ id: `m${id}`, t: `2026-11-${String(day).padStart(2, '0')}T10:00:00.000Z`, engine: 'claude', project, path: null, sessionId, text });
+const ask = (id, text, day, sessionId = `s${id}`, project = 'shop', p = null) => ({ id: `m${id}`, t: `2026-11-${String(day).padStart(2, '0')}T10:00:00.000Z`, engine: 'claude', project, path: p, sessionId, file: `/chats/${sessionId}.jsonl`, text });
 const now = '2026-11-30T10:00:00.000Z';
+const TEAM = path.resolve(import.meta.dirname, '..');
 
 test('relevance beats importance beats recency', () => {
   const m = [{ ...ask(1, 'fix the pricing page layout', 2), importance: 5 }, { ...ask(2, 'send the invoice', 29), importance: 5 }, { ...ask(3, 'rename the folder', 20), importance: 9 }];
@@ -22,93 +26,113 @@ test('relevance beats importance beats recency', () => {
 test('the same ask many times takes two places, not all of them', () => {
   const asks = Array.from({ length: 10 }, (_, i) => ask(i, 'write my weekly update for margo five bullets', i + 1)).concat(ask(20, 'plan the waitlist launch', 12));
   weigh(asks);
-  const got = retrieve(asks, { topic: 'weekly update', now, limit: 5 });
-  assert.equal(got.length, 3);
+  assert.equal(retrieve(asks, { topic: 'weekly update', now, limit: 5 }).length, 3);
   assert.ok(asks[0].importance > asks[10].importance);
 });
-test('facts are counted from the asks', () => {
-  const asks = [ask(1, 'write my weekly update for margo five bullets', 5, 'a'), ask(2, 'write my weekly update for margo in five bullets', 12, 'b'), ask(3, 'no, shorter', 12, 'b'), ask(4, 'wrong week', 12, 'b')];
-  const { facts, counts, projects } = countFacts(asks, [{ id: 'a', asks: 1 }, { id: 'b', asks: 3 }, { id: 'c', asks: 0 }], weigh(asks));
-  assert.equal(counts.sessions, 2); assert.equal(counts.ranAlone, 1); assert.equal(counts.corrections, 2);
-  assert.equal(projects[0].sessions, 2);
-  assert.ok(facts.some((f) => /in 2 different chats/.test(f.text) && f.evidence.length === 2));
-  assert.equal(countFacts(...((l) => [l, [], weigh(l)])([ask(1, '$code-review , $ponytail $test-audit', 5, 'a'), ask(2, '$code-review , $ponytail $test-audit', 6, 'b')])).facts.some((f) => /different chats/.test(f.text)), false, 'picking the same skills is not the same ask');
-  assert.ok(facts.some((f) => /did not find one for something to look at/.test(f.text)));
-  assert.equal(formAsked('build me a landing page'), 'page'); assert.equal(formAsked('what do other booking apps charge'), 'words'); assert.equal(formAsked('make a short video of this'), 'film');
-  for (const t of ['make the game faster', 'a name for the game', 'what is a landing page', 'write an email about the video']) assert.equal(formAsked(t), 'words', t);
-  assert.equal(formAsked('make the blocks draggable in the day view mock'), 'page'); assert.equal(formAsked('make something in 3D'), 'world');
+test('two folders with the same name are never read as one', () => {
+  const a = (id, p) => ({ ...ask(id, 'fix the chart on it', 1), project: 'dashboard', path: p });
+  const of = (...l) => countAsks(l, l.map((x) => ({ id: x.sessionId, asks: 1 }))).projects[0].path;
+  assert.equal(of(a(1, '/a/dashboard'), a(2, '/b/dashboard')), null);
+  assert.equal(of(a(1, '/a/dashboard'), a(2, '/a/dashboard')), '/a/dashboard');
 });
 
-const raw = (over = {}) => ({ who: 'marketer', title: 'Same update again', did: 'You typed it 9 times.', quote: 'five bullets, no emojis', quoteFrom: 'm2', evidence: ['m1', 'm2', 'm99'], should: 'Save it.', why: 'It costs a morning.', offer: { format: 'words', title: 'T', line: 'L', brief: 'B', project: 'shop' }, ...over });
-const TEAM = path.resolve(import.meta.dirname, '..');
-function setup() {
-  const h = fakeHome(), asks = [ask(1, 'write the update. Five bullets', 5, 'a'), ask(2, 'again please. Five  bullets, no emojis', 12, 'b', 'update'), ask(3, 'something else entirely', 13, 'c')];
+/** A month with a git project, a plain folder, and lines typed in it. */
+function month() {
+  const h = fakeHome(), repo = path.join(h.home, 'code/calendar'), plain = path.join(h.home, 'work/deposits');
+  fs.mkdirSync(repo, { recursive: true }); fs.mkdirSync(plain, { recursive: true });
+  fs.writeFileSync(path.join(repo, 'day.js'), 'drag()\n');
+  const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore' });
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=T', '-c', 'user.email=t@x', 'commit', '-q', '-m', 'one');
+  const asks = [ask(1, 'drag still doesnt work on my phone', 5, 'a', 'calendar', repo), ask(2, 'ok leave it ill ask gus', 5, 'a', 'calendar', repo), ask(3, 'margo is asking where 31% comes from', 12, 'b', 'deposits', plain), ask(4, 'margo is asking where 31% comes from again', 19, 'c', 'deposits', plain), ask(5, 'write my weekly update', 20, 'd', 'notes')];
   weigh(asks);
-  const ctx = { asks, byId: new Map(asks.map((a) => [a.id, a])), cast: loadCast(TEAM), projects: [{ name: 'shop', path: '/x/shop' }], store: createStore(h.home) };
-  return { h, ctx };
+  const store = createStore(h.home), { projects } = countAsks(asks, []);
+  return { h, repo, plain, ctx: () => ({ asks, byId: new Map(asks.map((a) => [a.id, a])), cast: loadCast(TEAM), projects, store, used: new Set(), load: new Map(), engine: 'claude', workRoot: path.join(h.home, '.ambition-team/work') }) };
 }
-test('a finding keeps only what was really typed, with the date, project and count of the log', () => {
-  const { h, ctx } = setup();
-  const { finding: f } = checkFinding(raw({ evidence: ['m1', 'm2', 'm3', 'm99'] }), ctx);
-  assert.equal(f.quote, 'Five bullets, no emojis'); assert.equal(f.when, ctx.asks[1].t); assert.equal(f.project, 'update');
-  assert.equal(f.times, 2, 'the number beside the quote counts chats where those words were typed, not all that was cited'); assert.equal(f.evidence.length, 3); assert.doesNotMatch(f.did, /9/);
-  assert.equal(f.offer.projectPath, '/x/shop');
-  assert.equal(checkFinding(raw({ quoteFrom: 'm3' }), ctx).finding.when, ctx.asks[1].t, 'right words, wrong id: the date of the real one');
-  assert.equal(checkFinding(raw({ quote: 'I never check anything' }), ctx).reason, 'quote');
-  assert.equal(checkFinding(raw(), { ...ctx, used: new Set([f.quote.slice(0, 5), 'm2']) }).reason, 'same line twice');
-  assert.equal(checkFinding(raw({ who: 'nobody' }), ctx).reason, 'shape');
-  ctx.store.addTold(f); assert.equal(checkFinding(raw({ title: 'The same in other words' }), ctx).reason, 'told before');
-  ctx.store.addWrong(f, 'I was on holiday');
-  assert.equal(checkFinding(raw(), ctx).reason, 'wrong before');
+const raw = (o = {}) => ({ kind: 'mission', who: 'engineer', title: 'Make the day view drag work on phones today please', why: 'You asked on the 5th and left it for Gus, and nobody did it since then at all.', quote: 'drag still doesnt work on my phone', quoteFrom: 'm1', evidence: ['m1', 'm2', 'm99'], deliverable: 'code', file: null, project: 'calendar', brief: 'Use pointer events.', ...o });
+
+test('a mission keeps only what was really typed, with the date, project and chat count of the log', async () => {
+  const { h, repo, ctx } = month();
+  const { mission: m } = await checkMission(raw(), ctx());
+  assert.deepEqual(m.quote, { text: 'drag still doesnt work on my phone', t: '2026-11-05T10:00:00.000Z', project: 'calendar', chats: 1, session: sessionOf({ engine: 'claude', sessionId: 'a' }), turn: 1 }, 'and the turn the viewer opens at');
+  assert.equal(m.title.split(' ').length, 8, 'at most 8 words'); assert.ok(m.why.split(' ').length <= 14, 'at most 14 words');
+  assert.deepEqual(m.project, { name: 'calendar', path: repo, git: true }, 'folder and git state from disk');
+  assert.equal(m.lands, `branch team/${m.slug} in ${repo}`); assert.equal(m.deliverable.file, null); assert.equal(m.evidence.length, 2, 'ids that are not in the log are not evidence');
+  const c = ctx();
+  assert.equal((await checkMission(raw({ quote: 'drag works fine on my phone' }), c)).reason, 'quote', 'words they never typed');
+  assert.equal((await checkMission(raw({ quoteFrom: 'm3' }), c)).mission.quote.t, '2026-11-05T10:00:00.000Z', 'right words, wrong id: the date of the real one');
+  assert.equal((await checkMission(raw(), c)).reason, 'same line twice');
+  const t = await checkMission(raw({ who: 'investor', deliverable: 'table', file: 'Recount 31%.CSV', quote: 'where 31% comes from', quoteFrom: 'm3', project: 'deposits' }), ctx());
+  assert.equal(t.mission.quote.chats, 2, 'chats where those words were typed, counted by code'); assert.equal(t.mission.deliverable.file, 'recount-31.csv');
+  assert.equal(t.mission.lands, path.join(t.mission.project.path, 'recount-31.csv'));
+  assert.equal((await checkMission(raw({ project: 'deposits', quote: 'where 31% comes from', quoteFrom: 'm3' }), ctx())).reason, 'code needs a repo');
+  const none = await checkMission(raw({ who: 'marketer', deliverable: 'doc', file: 'update.md', quote: 'write my weekly update', quoteFrom: 'm5', project: null }), ctx());
+  assert.match(none.mission.lands, /\.ambition-team\/work\/w[0-9a-f]{10}\/update\.md$/, 'no folder: it stays with the team');
+  assert.match(landsFor(m, { engine: 'gemini', workRoot: '/w' }), new RegExp(`^/w/w${m.id.slice(1)}/${m.slug}\\.patch$`), 'Gemini cannot be held to one folder: a code mission is a patch file');
   h.done();
 });
-test('rules, memories and what was called wrong survive a restart', () => {
+test('missions go to who makes that kind, each person at most twice', async () => {
+  const { h, ctx } = month(), c = ctx(), q = ['drag still doesnt work on my phone', 'ok leave it ill ask gus', 'where 31% comes from', 'write my weekly update'];
+  const got = [];
+  for (const [i, quote] of q.entries()) got.push((await checkMission(raw({ who: 'investor', quote, quoteFrom: `m${i + 1}`, deliverable: 'page', file: 'x.html', project: null }), c)).mission?.who);
+  assert.ok(got.every((who) => loadCast(TEAM).person(who).makes.includes('page')), 'Omar does not make pages: someone who does gets it');
+  assert.ok(Object.values(Object.groupBy(got, (x) => x)).every((l) => l.length <= 2), JSON.stringify(got));
+  h.done();
+});
+test('killed missions never come back, nor the same work in other words', async () => {
+  const { h, ctx } = month(), c = ctx(), { mission: m } = await checkMission(raw(), c);
+  c.store.addKilled(m);
+  assert.equal((await checkMission(raw(), ctx())).reason, 'killed before');
+  assert.equal((await checkMission(raw({ title: 'Something else' }), ctx())).reason, 'killed before', 'same quote');
+  assert.equal(createStore(c.store.dir).isKilled(m), true, 'after a restart too');
+  h.done();
+});
+test('plans: at most one question, with two or three answers', () => {
+  const q = checkQuestions([{ text: 'Which phone?', options: ['iPhone', 'Android', 'Both', 'Neither'] }, { text: 'One answer only', options: ['x'] }, { text: 'Keep the snap?', options: ['Yes', 'No', 'Yes'] }, { text: 'Third', options: ['a', 'b'] }]);
+  assert.deepEqual(q, [{ id: 'q1', text: 'Which phone?', options: ['iPhone', 'Android', 'Both'] }]);
+  assert.deepEqual(checkQuestions('nonsense'), []);
+  for (const size of [1, 4, 1000]) {
+    let out = ''; const s = planStream((d) => { out += d; }), text = 'I read day-view.js first. Then I swap mouse for pointer events. A third sentence.\nQUESTIONS [{"text":"Which phone?","options":["iPhone","Both"]}]';
+    for (let i = 0; i < text.length; i += size) s.push(text.slice(i, i + size));
+    const r = s.end();
+    assert.doesNotMatch(out, /QUESTIONS/, `${size} at a time`); assert.equal(r.plan, 'I read day-view.js first.'); assert.equal(r.questions.length, 1);
+  }
+});
+test('a redo note becomes a rule that survives a restart; a rule for everyone reaches the others', () => {
   const h = fakeHome(), s = createStore(h.home);
-  s.addRule('designer', 'Never blue. Write to me@x.com', 'A page'); s.remember('designer', 'kept', 'They kept it'); s.remember(null, 'told', 'All know');
+  s.addRule('designer', 'Never blue. Write to me@x.com', 'A page'); s.remember('designer', 'kept', 'They kept it'); s.remember(null, 'started', 'All know');
   const again = createStore(h.home);
   assert.equal(again.rules('designer')[0].text, 'Never blue. Write to [redacted]');
-  s.addRule('investor', 'Under 60 words for Margo', 'x'); assert.equal(s.rules('marketer').length, 0); s.shareRule('investor', 'Under 60 words for Margo'); assert.deepEqual(createStore(h.home).rules('marketer').map((r) => [r.by, r.text]), [['investor', 'Under 60 words for Margo']], 'what holds for everybody reaches everybody');
+  s.addRule('investor', 'Under 60 words for Margo', 'x'); assert.equal(s.rules('marketer').length, 0); s.shareRule('investor', 'Under 60 words for Margo'); assert.deepEqual(createStore(h.home).rules('marketer').map((r) => r.text), ['Under 60 words for Margo']);
   assert.equal(again.known('designer').length, 2); assert.equal(again.known('engineer').length, 1);
   h.done();
 });
-test('talk: offers are held back, and no quotation that nobody typed keeps its marks, however it arrives', () => {
-  const real = 'five bullets, no emojis', text = `You typed "${real}" \u2014 and "I love typing this every week." Then 'this was never typed by anyone', didn't you. It's "${real}" again.\nOFFER {"format":"page","title":"T"}\nRULE {"text":"R","everyone":true}\n`;
-  for (const size of [1, 3, 7, 1000]) {
-    let out = ''; const f = speechFilter((d) => { out += d; }, (q) => q === real);
-    for (let i = 0; i < text.length; i += size) f.push(text.slice(i, i + size));
-    assert.deepEqual(f.end(), { OFFER: [{ format: 'page', title: 'T' }], RULE: [{ text: 'R', everyone: true }], CLAIM: [] });
-    assert.equal(out.trim(), `You typed "${real}", and I love typing this every week. Then this was never typed by anyone, didn't you. It's "${real}" again.`, `${size} at a time`);
-  }
-});
-test('a correction changes only what it names', () => {
-  const f = { title: 'T', did: 'You spent 20:25 to 21:56 on it.', should: 's', why: 'w', offer: { title: 'The offer', line: 'l', brief: 'b' } }, r = revise(f, { title: 'Two hours on boxes' });
-  assert.deepEqual(r, { ...f, title: '91 minutes on boxes' }); assert.equal(revise(f, { offer: { title: 'New' } }).offer.title, 'New');
-});
-test('lengths of time come from the clock', () => {
-  assert.equal(fixLengths('Two hours nudging the boxes', [], 'You spent 20:25 to 21:56 on it'), '91 minutes nudging the boxes');
-  assert.equal(fixLengths('An hour and a half on the boxes', [91 * 6e4]), 'An hour and a half on the boxes');
-  assert.equal(fixLengths('You sent it 33 minutes later', [1927e3]), 'You sent it 33 minutes later'); assert.equal(fixLengths('You sent it 40 minutes later', [1927e3]), 'You sent it 32 minutes later');
-  assert.equal(fixLengths('a 15 minute slot and a 2 minute film', [6e6]), 'a 15 minute slot and a 2 minute film');
-});
-test('one message sent twice within ten minutes is one chat', () => {
-  const at = (id, min, s) => ({ ...ask(id, 'write the weekly update for margo', 5, s), t: `2026-11-05T10:${String(min).padStart(2, '0')}:00.000Z` }), asks = [at(1, 0, 'a'), at(2, 2, 'b'), at(3, 40, 'c')];
-  const g = weigh(asks), h = fakeHome(), ctx = { asks, byId: new Map(asks.map((a) => [a.id, a])), cast: loadCast(TEAM), projects: [], store: createStore(h.home) };
-  assert.equal(checkFinding(raw({ quote: 'weekly update for margo', quoteFrom: 'm1', evidence: [] }), ctx).finding.times, 2); assert.equal(g.length, 1); h.done();
-});
-test('the AI\'s own sentence, pasted back, is never told as theirs', async () => {
+test('the AI\'s own sentence, pasted back, is never a mission', async () => {
   const h = fakeHome(), T = (m) => new Date(Date.now() - 864e5 + m * 6e4).toISOString(), said = 'The deposit screen asks for the card twice and loses the date.';
-  h.put('.claude/projects/p/s1.jsonl', [{ type: 'assistant', timestamp: T(0), message: { content: [{ type: 'text', text: said }] } }, { type: 'user', uuid: '1', timestamp: T(1), cwd: '/nowhere/shop', message: { content: `what about this: the deposit screen asks for the card twice and loses the date` } }, { type: 'user', uuid: '2', timestamp: T(2), cwd: '/nowhere/shop', message: { content: 'ok leave it then' } }].map((x) => JSON.stringify(x)).join('\n'));
+  h.put('.claude/projects/p/s1.jsonl', [{ type: 'assistant', timestamp: T(0), message: { content: [{ type: 'text', text: said }] } }, { type: 'user', uuid: '1', timestamp: T(1), cwd: '/nowhere/shop', message: { content: 'asks for the card twice and loses the date' } }, { type: 'user', uuid: '2', timestamp: T(2), cwd: '/nowhere/shop', message: { content: 'ok leave it then' } }].map((x) => JSON.stringify(x)).join('\n'));
   const r = await scanLogs({ home: h.home }); weigh(r.asks);
-  const ctx = { asks: r.asks, byId: new Map(r.asks.map((a) => [a.id, a])), cast: loadCast(TEAM), projects: [], store: createStore(h.home) }, f = (o) => checkFinding(raw({ evidence: [], ...o }), ctx).finding, opts = { engine: 'nothing', cwd: h.home, cast: ctx.cast, asks: r.asks, facts: [], days: 30 };
-  assert.equal(await factCheck(f({ quote: 'asks for the card twice and loses the date', quoteFrom: 'm1' }), opts), null);
-  assert.ok(await factCheck(f({ quote: 'ok leave it then', quoteFrom: 'm2' }), opts)); h.done();
+  const ctx = { asks: r.asks, byId: new Map(r.asks.map((a) => [a.id, a])), cast: loadCast(TEAM), projects: [], store: createStore(h.home), used: new Set(), load: new Map(), engine: 'claude', workRoot: h.home };
+  const m = async (o) => (await checkMission(raw({ evidence: [], deliverable: 'doc', file: 'a.md', project: null, ...o }), { ...ctx, used: new Set(), load: new Map() })).mission;
+  const opts = { engine: 'nothing', cwd: h.home, cast: ctx.cast, asks: r.asks, days: 30 };
+  assert.equal(await factCheck(await m({ quote: 'asks for the card twice and loses the date', quoteFrom: 'm1' }), opts), null);
+  const own = await m({ quote: 'ok leave it then', quoteFrom: 'm2' });
+  assert.equal((await recordsOf(own, { asks: r.asks })).echo, false, 'their own words are no echo');
+  assert.equal(await factCheck(own, opts), null, 'but a check that does not answer keeps it off the board'); h.done();
 });
 test('memories say which day is today, and which words were pasted', () => {
-  assert.match(askLine({ t: now, project: 'shop', text: 'hello', pasted: 'their mail' }, now), /^Mon 2026-11-30, today \u00b7 shop \u00b7 "hello" \u00b7 pasted with it, written by somebody else: "their mail"$/);
-  const asks = [ask(1, 'why is this STILL blue??', 5), ask(2, '[redacted] is the key to it', 6)]; weigh(asks); assert.deepEqual(oldLines(asks, loadCast(TEAM).people).map((l) => l.quote), ['why is this STILL blue??']);
+  assert.match(askLine({ t: now, project: 'shop', text: 'hello', pasted: 'their mail' }, now), /^Mon 2026-11-30, today · shop · "hello" · pasted with it, written by somebody else: "their mail"$/);
+  assert.equal(slugOf('Recount the no-show rate, without TEST salons!'), 'recount-the-no-show-rate-without-test'); assert.equal(slugOf('??'), 'work');
 });
-test('the note to developers in a prompt file stays out of the prompt', () => {
+test('the note to developers in a prompt file stays out of the prompt; everyone makes something the game knows', () => {
   const c = loadCast(TEAM);
-  assert.match(c.prompt('make'), /^# The job/); assert.match(c.prompt('make'), /say: The towels/); assert.match(c.prompt('make'), /===USER===/);
-  assert.match(c.person('designer').body, /^# Ines/); assert.ok(c.formats.every((f) => f.owner && f.file && c.person(f.owner).makes.includes(f.id)));
+  assert.match(c.prompt('make'), /^# The job/); assert.match(c.prompt('make'), /===USER===/); assert.match(c.prompt('plan'), /^# Before you start/);
+  assert.match(c.person('designer').body, /^# Ines/);
+  assert.ok(c.people.every((p) => p.makes.length >= 2)); assert.ok(c.formats.every((f) => f.label && f.body && c.people.some((p) => p.makes.includes(f.id))));
+});
+test('a rule said again is stored redacted, and that stored text is what is handed back for display and later prompts', () => {
+  const h = fakeHome(), s = createStore(h.home);
+  s.addRule('designer', 'Shorter.', 'A page');
+  const kept = s.replaceRule('designer', 'Shorter.', 'Always short; the password is "correct horse battery"');
+  assert.equal(kept, s.rules('designer')[0].text); assert.doesNotMatch(kept, /horse/);
+  assert.equal(s.replaceRule('designer', 'not a rule', 'x'), null);
+  h.done();
 });

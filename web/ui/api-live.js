@@ -1,10 +1,10 @@
-// Talks to server.mjs on this computer.
+// Talks to server.mjs on this computer (SPEC2.md, "Server contract changes").
 export class ApiError extends Error {
   constructor(message, info = {}) { super(message); Object.assign(this, info); }
 }
 
 // Reads server-sent events from any response, so GET and POST streams work alike.
-export async function readEvents(body, on) {
+async function readEvents(body, on) {
   const reader = body.pipeThrough(new TextDecoderStream()).getReader();
   let buf = '';
   for (;;) {
@@ -30,6 +30,7 @@ export async function readEvents(body, on) {
 
 export function createLiveApi(token) {
   const url = (path) => path + (path.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(token);
+  const id = (x) => encodeURIComponent(x);
 
   async function request(path, body, signal) {
     let r;
@@ -74,20 +75,18 @@ export function createLiveApi(token) {
   return {
     recorded: false,
     hello: () => json('/api/hello'),
-    setEngine: (id) => json('/api/engine', { id }),
-    reads: (id, on) => json('/api/reads', { id, on }),
-    own: () => json('/api/own', {}),
-    lines: () => json('/api/lines'),
-    ending: () => json('/api/ending', {}),
+    setEngine: (engine) => json('/api/engine', { id: engine }),
     scan: (opts, on) => stream('/api/scan' + (opts?.fresh ? '?fresh=1' : ''), null, ['done', 'error'], on),
+    kill: (mission) => json(`/api/mission/${id(mission)}/kill`, {}),
+    plan: (mission, on) => stream(`/api/mission/${id(mission)}/plan`, {}, ['done', 'error'], on),
+    go: (mission, answers) => json(`/api/mission/${id(mission)}/go`, { answers }),
     talk: (who, text, on) => stream('/api/talk', { who, text }, ['done', 'error'], on),
-    make: (body) => json('/api/make', body),
     // Replays from the start each time, so a dropped connection is simply opened again.
     // `after` is the last version already seen: a redo replays it first.
-    events(id, on, after = 0) {
+    events(work, on, after = 0) {
       let close = () => {}, stopped = false, tries = 0, over = false;
       const open = () => {
-        close = stream(`/api/work/${encodeURIComponent(id)}/events`, null, ['ready'], (event, data) => {
+        close = stream(`/api/work/${id(work)}/events`, null, ['ready'], (event, data) => {
           if ((event === 'ready' && !((data.work || data).version <= after)) || (event === 'status' && data.state === 'failed')) over = true;
           if (event !== 'broken') { tries = 0; return on(event, data); }
           if (stopped || over) return;
@@ -99,17 +98,14 @@ export function createLiveApi(token) {
       return () => { stopped = true; close(); };
     },
     work: () => json('/api/work'),
-    copyUrl: (id) => url(`/api/work/${encodeURIComponent(id)}/copy`),
-    keep: (id) => json(`/api/work/${encodeURIComponent(id)}/keep`, {}),
-    back: (id, text) => json(`/api/work/${encodeURIComponent(id)}/back`, { text }),
-    bigger: (id, format) => json(`/api/work/${encodeURIComponent(id)}/bigger`, { format }),
-    stop: (id) => json(`/api/work/${encodeURIComponent(id)}/stop`, {}),
-    memory: (who) => json(`/api/memory/${who}`),
-    heard: (id) => json(`/api/finding/${encodeURIComponent(id)}/heard`, {}),
-    wrong: (id) => json(`/api/finding/${encodeURIComponent(id)}/wrong`, {}),
-    // With what is true: they answer, and the claim comes back put right, or not at all.
-    correct: (id, text, on) => stream(`/api/finding/${encodeURIComponent(id)}/wrong`, { text }, ['done', 'error'], on),
-    kit: () => json('/api/kit'),
-    writeKit: (engine) => json('/api/kit', { engine }),
+    copyUrl: (work) => url(`/api/work/${id(work)}/copy`),
+    keep: (work) => json(`/api/work/${id(work)}/keep`, {}),
+    redo: (work, note) => json(`/api/work/${id(work)}/redo`, { note }),
+    killWork: (work) => json(`/api/work/${id(work)}/kill`, {}),
+    stop: (work) => json(`/api/work/${id(work)}/stop`, {}),
+    sessions: (q) => json('/api/sessions' + (q ? '?q=' + encodeURIComponent(q) : '')),
+    session: async (s) => { try { return await json(`/api/sessions/${id(s)}`); } catch (e) { if (e.code === '404') return null; throw e; } },
+    learned: () => json('/api/ending'),
+    teach: (engine) => json('/api/ending', { engine }),
   };
 }

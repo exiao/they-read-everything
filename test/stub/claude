@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// A stand-in for Claude Code that answers at once and always the same, in the same stream format. For play.mjs only.
+// A stand-in for Claude Code that answers at once and always the same, in the same stream format. For the tests.
 import fs from 'node:fs';
+import path from 'node:path';
 
 const args = process.argv.slice(2), arg = (n) => args[args.indexOf(n) + 1];
 if (args.includes('--version')) { console.log('0.0.1 (stub)'); process.exit(0); }
@@ -12,46 +13,61 @@ const end = (result) => { out({ type: 'result', subtype: 'success', is_error: fa
 const tag = (name) => new RegExp(`<${name}[^>]*>\\n?([\\s\\S]*?)\\n?</${name}>`).exec(prompt)?.[1] ?? '';
 
 if (arg('--tools') === 'Read,Write,Edit,Glob,Grep') await make();
-else if (system.includes('You check what one colleague')) check();
-else if (system.includes('They have told you that something')) correct();
-else if (system.includes('standing together in the room')) ending();
-else if (system.includes('six members of a small studio')) await read();
-else await talk();
+else if (system.includes('You check a mission')) { const t = '{"ok":true}'; delta(t); end(t); }
+else if (system.includes('# Before you start')) await plan();
+else if (system.includes('They are standing together')) ending();
+else if (system.includes('walked up to your desk')) talk();
+else if (system.includes('the board on the wall fills with missions')) await read();
+else { delta('Nothing to say.'); end(''); }
 
 async function read() {
-  const lines = [...tag('memories').matchAll(/^\[(\w+)\].*?"(.*)"$/gm)].map((m) => ({ id: m[1], text: m[2] }));
-  const told = tag('told_before'), pick = (re) => lines.find((l) => re.test(l.text) && !told.includes(l.text)) ?? lines.find((l) => l.text.length > 30 && l.text.length < 150 && !told.includes(l.text));
-  const f = (who, title, re, format, project) => { const m = pick(re); return { kind: 'finding', who, title, did: `You typed this every week, 99 times, about ${title.toLowerCase()}.`, quote: m.text.slice(0, 120), quoteFrom: m.id, evidence: [m.id, lines[0].id, 'm99999'], should: 'Ask for the thing itself and say what finished looks like.', why: 'You would have had it the same day.', offer: { format, title: `${format} from ${who}`, line: `I will make you ${format} from it.`, brief: `Make ${format}. `.repeat(12), project } }; };
-  const all = [f('investor', 'The number nobody checked', /31%/, 'words', 'deposits'), { ...f('expert', 'Words they never typed', /groomer/, 'labels', 'research'), quote: 'this sentence was never typed by anybody at all' }, f('designer', 'Page three', /page 3/, 'page', 'waitlist'), f('engineer', 'The block that jumps', /drag/, 'game', null), f('storyteller', 'The wet dog', /wet dog/, 'film', null), f('marketer', 'Same five bullets', /bullets/, 'words', null), f('expert', 'A pretend customer', /pretend|groomer/, 'labels', 'research')];
-  for (const o of [...all, { kind: 'chatter', a: 'investor', b: 'marketer', lines: [{ who: 'investor', text: 'Did you see the number?' }, { who: 'marketer', text: 'Everybody saw the number.' }] }, { kind: 'domain', domain: 'dog grooming' }]) { delta(JSON.stringify(o) + '\n'); await wait(120); }
+  const lines = [...tag('memories').matchAll(/^\[(\w+)\][^"\n]*"(.*)"$/gm)].map((m) => ({ id: m[1], text: m[2] }));
+  const pick = (re) => lines.find((l) => re.test(l.text));
+  const m = (who, title, re, deliverable, file, project) => { const l = pick(re); return l && { kind: 'mission', who, title, why: 'You asked for it and it stopped there, three times over and more words.', quote: l.text.slice(0, 120), quoteFrom: l.id, evidence: [l.id, 'm99999'], deliverable, file, project, brief: `Do ${title}. `.repeat(10) }; };
+  const all = [
+    m('engineer', 'Make the day view drag work on phones', /drag still doesnt work/, 'code', null, 'calendar'),
+    m('investor', 'Recount the no-show rate without test salons', /31%/, 'table', 'no-show-recount.csv', 'deposits'),
+    { ...m('expert', 'Words they never typed', /groomer/, 'doc', 'x.md', null), quote: 'this sentence was never typed by anybody at all' },
+    m('marketer', 'Save the weekly update as an instruction', /bullets/, 'doc', 'weekly-update.md', 'weekly-update'),
+    m('designer', 'Show Gus the waitlist screen', /waitlist/, 'page', 'waitlist-screen.html', 'waitlist'),
+    m('engineer', 'A second code job nobody can do', /drag/, 'code', null, 'waitlist'),
+    m('storyteller', 'Open the all hands with the wet dog', /wet dog/, 'film', 'all-hands-opener.html', null),
+  ].filter(Boolean);
+  for (const o of [...all, { kind: 'domain', domain: 'dog grooming' }]) { delta(JSON.stringify(o) + '\n'); await wait(60); }
   end('');
 }
-function check() { const f = JSON.parse(tag('finding')); const t = JSON.stringify({ ok: true, title: f.title, did: f.did.replace(' every week', ''), should: f.should, why: f.why }); delta(t); end(t); }
-function correct() { const said = tag('correction'); delta(`You say: ${said}\nCLAIM ${JSON.stringify(/drop it/.test(said) ? { keep: false } : { keep: true, did: 'You had it dry by Tuesday.' })}`); end(''); }
-function ending() { for (const who of ['investor', 'designer', 'marketer', 'expert', 'engineer', 'storyteller']) delta(`${JSON.stringify({ who, text: `The ${who} says one thing.` })}\n`); delta(JSON.stringify({ title: 'A month of wet dogs' })); end(''); }
-async function talk() {
-  const said = /They say to you now: (.*)/.exec(prompt)?.[1] ?? '', name = /from now on/.test(said) ? (delta('\nRULE {"text":"Under 60 words for Margo","everyone":true}\n'), 'x') : /broken/.test(said) ? 'A broken thing' : /slow/.test(said) ? 'A slow thing' : 'Your own idea';
-  for (const w of 'I saw that. Here is what I would do.'.split(/(?<= )/)) { delta(w); await wait(30); }
-  if (/make|write/i.test(said)) delta(`\nOFFER ${JSON.stringify({ format: /animation/.test(said) ? 'motion' : 'words', title: name, line: 'I will make it.', brief: said, project: null })}`);
+async function plan() {
+  for (const w of 'I will read day-view.js and change the drag. Then I check it with a thumb, not a mouse.\n'.split(/(?<= )/)) { delta(w); await wait(10); }
+  delta('QUESTIONS [{"text":"Which phone first?","options":["iPhone","Android","Both"]},{"text":"Keep the snap?","options":["Yes","No"]},{"text":"A third one?","options":["a","b"]},{"text":"Only one answer","options":["x"]}]\n');
   end('');
 }
+function talk() {
+  const said = /They say to you now: (.*)/.exec(prompt)[1];
+  delta('Eight interviews, three bullets, all for deposits. I will write what they really said.\n');
+  if (/write/.test(said)) delta(`MISSION ${JSON.stringify({ title: 'Write up what the eight groomers really said', why: 'You asked for bullets that supported deposits.', deliverable: 'doc', file: 'what-groomers-said.md', project: 'research', brief: 'Read the eight interviews. '.repeat(12) })}\n`);
+  end('');
+}
+function ending() { for (const who of ['investor', 'designer', 'marketer', 'expert', 'engineer', 'storyteller']) delta(`${JSON.stringify({ who, text: `The ${who} learned one thing.` })}\n`); end(''); }
 async function make() {
-  const [, format, file] = /Make: (\w+) \S+ (\S+)/.exec(prompt), title = /Title: (.*)/.exec(prompt)[1], rules = tag('rules_you_learned'), fix = tag('correction');
-  say('Reading the real rows first.'); await wait(700);
+  const title = /Mission: (.*)/.exec(prompt)[1], rules = tag('rules_you_learned'), fix = tag('correction'), kind = /Make: (\w+)/.exec(prompt)[1];
+  say('Reading the real rows first.'); await wait(300);
   if (/broken/.test(title)) { process.stderr.write('the stub broke on purpose\n'); process.exit(1); }
   if (/slow/.test(title)) await wait(120000);
-  const shape = `const c = document.querySelector('canvas'), g = c.getContext('2d'); const draw = (t) => { for (let y = 0; y < 24; y++) for (let x = 0; x < 40; x++) { g.fillStyle = 'hsl(' + ((x * 29 + y * 47 + t * 3) % 360) + ' 70% ' + (30 + (x * y + t) % 40) + '%)'; g.fillRect(x * 32, y * 30, 32, 30); } };`;
-  const page = (body, script = '') => `<!doctype html><meta name="viewport" content="width=device-width"><title>${title}</title><style>body{margin:0;background:#174f46;color:#fff;font:22px Georgia}canvas{width:100%;display:block}</style>${body}<script type="module">${script}</script>`;
-  const body = { words: `# ${title}\n\n9.6%, not 31%. Counted from the export.\n${fix !== 'none' ? `\nChanged as you asked: ${fix}\n` : ''}`,
-    labels: JSON.stringify({ title, question: 'Which pile first?', labels: [{ name: 'Now', means: 'this week', do: 'ring them' }, { name: 'Later', means: 'not yet', do: 'leave it' }], rows: [...tag('their_words').matchAll(/"([^"]{12,200})"/g)].slice(0, 12).map((m, i) => ({ item: m[1], label: i % 2 ? 'Now' : 'Later', why: 'It says so.', source: 'typed' })), takeaway: 'Most of it can wait.', notSorted: '' }),
-    page: page(`<h1 id="made">${title}</h1><button onclick="this.textContent='Tapped'">Tap me</button><canvas width="1280" height="720"></canvas>`, `${shape} draw(1);`),
-    film: page('<canvas id="film" width="1280" height="720"></canvas>').replace('<script type="module"></script>', `<script>${shape} window.FPS = 24; window.TOTAL_FRAMES = 48; window.renderFrame = draw; draw(0);</script>`) };
-  const moving = page(`<h1 id="made">${title}</h1><canvas width="1280" height="720"></canvas>`, `${shape} let t = 0; addEventListener('pointerdown', () => { t += 40; }); addEventListener('keydown', () => { t += 40; }); const go = () => { draw(t++); requestAnimationFrame(go); }; go();`);
-  const text = body[format] ?? (format === 'world' ? moving.replace('<script type="module">', "<script type=\"module\">import * as THREE from './three.module.js'; document.title = 'three ' + THREE.REVISION;\n") : moving);
-  out({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', name: 'Write' } } });
-  out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: JSON.stringify(`/* say: Drawing the part they look at first. */ ${text}`) } } });
-  fs.writeFileSync(file, text);
-  out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: file } }] } });
-  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], everyone: /Never more/.test(fix) })}`;
+  if (kind === 'code') {
+    const js = fs.readdirSync('.').find((f) => f.endsWith('.js'));
+    const s = fs.readFileSync(js, 'utf8');
+    fs.writeFileSync(js, s.replace('el.onmousedown = (e) => drag(e, b, el);', 'el.onpointerdown = (e) => drag(e, b, el);').replace(/\n$/, `\n// ${fix !== 'none' ? fix : 'pointer events'}\n`));
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Edit', input: { file_path: path.resolve(js) } }] } });
+  } else {
+    const file = /write (\S+) (?:at the top of|in) the current folder/.exec(system)[1];
+    const page = `<!doctype html><meta name="viewport" content="width=device-width"><title>${title}</title><style>body{margin:0;background:#174f46;color:#fff;font:22px Georgia}</style><!-- say: Drawing the part they look at first. --><h1>${title}</h1><button onclick="this.textContent='Tapped'">Tap me</button>`;
+    const film = `<!doctype html><canvas id="film" width="1280" height="720"></canvas><script>const g = document.getElementById('film').getContext('2d'); const draw = (i) => { g.fillStyle = 'hsl(' + (i * 7 % 360) + ' 60% 40%)'; g.fillRect(0, 0, 1280, 720); }; window.FPS = 24; window.TOTAL_FRAMES = 48; window.renderFrame = draw; draw(0);</script>`;
+    const body = { doc: `# ${title}\n\n9.6%, not 31%. Counted from the export.\n${fix !== 'none' ? `\nChanged as you asked: ${fix}\n` : ''}`, table: `salon,no-shows,of bookings\nThe Damp Corgi,9,61\n"Marnie's Shed",7,52\n${fix !== 'none' ? `note,"${fix}",0\n` : ''}`, page, game: page, film }[kind];
+    out({ type: 'stream_event', event: { type: 'content_block_start', content_block: { type: 'tool_use', name: 'Write' } } });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: JSON.stringify(body) } } });
+    fs.writeFileSync(file, body);
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: path.resolve(file) } }] } });
+  }
+  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, commit: `Do ${title}`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], everyone: false })}`;
   say(done); end(done);
 }

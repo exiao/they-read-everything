@@ -1,14 +1,9 @@
 ---
-id: game
-dim: 5
 label: Game
-file: index.html
-maxMinutes: 4
-makers: engineer
 ---
 # Make: game
 
-One self-contained **`index.html`**: a small game that somebody understands in five seconds, plays for a minute, and sends to a colleague because it is about *their* problem and it is funny. It must be playable inside the first 30 seconds, with a thumb or a keyboard, by a person who does not play games.
+One self-contained HTML file, named in the job: a small game that somebody understands in five seconds, plays for a minute, and sends to a colleague because it is about *their* problem and it is funny. It must be playable inside the first 30 seconds, with a thumb or a keyboard, by a person who does not play games.
 
 ## Find the verb
 
@@ -36,7 +31,7 @@ One canvas or one DOM scene, one `state` object, one `update(dt)` with `dt` capp
 
 ## Limits
 
-One file, inline everything, no network, no libraries, no images or fonts from files. Sandboxed frame: no storage (keep the best score in memory), no alerts, popups or links. `<!doctype html>`, viewport meta with `viewport-fit=cover`, `<title>`. No console errors. Facts come only from the job and the files; invented people and numbers are plainly part of a game. 300 to 450 lines: every line is time that they spend waiting.
+One file, inline everything, no network, no images or fonts from files. No libraries, except that a 3D game may use three.js: `three.module.js` (r170) is already next to the file; import it with `import * as THREE from './three.module.js';` and nothing from `examples/` or `addons/`, and never read, edit or copy it. Sandboxed frame: no storage (keep the best score in memory), no alerts, popups or links. `<!doctype html>`, viewport meta with `viewport-fit=cover`, `<title>`. No console errors. Facts come only from the job and the files; invented people and numbers are plainly part of a game. 300 to 450 lines: every line is time that they spend waiting.
 
 ## What bad looks like
 

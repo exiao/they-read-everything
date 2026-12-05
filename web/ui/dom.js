@@ -27,14 +27,10 @@ export const cut = (s, n) => ((s = String(s || '')), s.length <= n ? s : s.slice
 
 // Icons: one 24-unit grid, one 2px stroke.
 const ICONS = {
-  save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
   close: 'M6 6l12 12M18 6L6 18',
-  back: 'M14 6l-6 6 6 6',
   go: 'M10 6l6 6-6 6',
-  up: 'M12 19V6M6 11l6-6 6 6',
   keep: 'M5 12.5l4.5 4.5L19 7.5',
   redo: 'M5 8h9a5 5 0 010 10H8M5 8l4-4M5 8l4 4',
-  door: 'M6 21V4h12v17M3 21h18M14.5 12.5v.5',
 };
 export function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

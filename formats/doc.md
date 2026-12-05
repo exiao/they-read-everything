@@ -1,14 +1,9 @@
 ---
-id: words
-dim: 1
-label: Words
-file: work.md
-maxMinutes: 2
-makers: marketer, investor, storyteller, expert
+label: Doc
 ---
-# Make: words
+# Make: doc
 
-One finished piece of writing in **`work.md`**. Finished means the player can paste it and press send. It is the message, the memo, the post, the script, the saved instruction. It is not advice about one and not a template.
+One finished piece of writing, in markdown, in the file named in the job. Finished means the player can paste it and press send. It is the message, the memo, the post, the script, the saved instruction. It is not advice about one and not a template.
 
 ## What it has to be
 

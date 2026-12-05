@@ -106,20 +106,6 @@ export function outline(g, x0, y0, w, h, amount = 0.72) {
   g.putImageData(im, x0, y0);
 }
 
-// Soft pool of light in visible steps, so it sits with the pixel art.
-export function pool(rx, ry, color, steps = 9, curve = 1.6) {
-  const g = mk(rx * 2, ry * 2), [r, gg, b] = hex(color), im = g.createImageData(rx * 2, ry * 2), d = im.data;
-  for (let y = 0; y < ry * 2; y++) for (let x = 0; x < rx * 2; x++) {
-    const u = (x + 0.5 - rx) / rx, v = (y + 0.5 - ry) / ry, q = Math.sqrt(u * u + v * v);
-    if (q >= 1) continue;
-    const t = (1 - q) * steps, f = Math.floor(t), dith = t - f > 0.82 && ((x + y) & 1) ? 1 : 0;
-    const a = Math.pow(Math.min(1, (f + dith) / steps), curve), i = (y * rx * 2 + x) * 4;
-    d[i] = r; d[i + 1] = gg; d[i + 2] = b; d[i + 3] = a * 255;
-  }
-  g.putImageData(im, 0, 0);
-  return g.canvas;
-}
-
 // ---------- type ----------
 const G = {
   A: '.##.|#..#|#..#|####|#..#|#..#|#..#', B: '###.|#..#|#..#|###.|#..#|#..#|###.', C: '.##.|#..#|#...|#...|#...|#..#|.##.',

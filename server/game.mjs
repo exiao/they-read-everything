@@ -7,17 +7,21 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { listLogs, scanLogs } from './logs.mjs';
-import { weigh, countFacts, firstFact, oldLines } from './facts.mjs';
+import { weigh, countAsks } from './asks.mjs';
 import { createStore, readJson, writeJson } from './memory.mjs';
-import { loadCast, FORMATS, THING } from './cast.mjs';
+import { loadCast } from './cast.mjs';
 import { detect, chooseEngine, warmUp, startedFrom, sweep, EngineError, killAll } from './engines.mjs';
-import { reflect } from './read.mjs';
-import { talk, correct, lastWords } from './talk.mjs';
+import { readMissions, publicMission, landsFor } from './read.mjs';
+import { makePlan } from './plan.mjs';
+import { talkTo } from './talk.mjs';
+import { listSessions, readSession } from './sessions.mjs';
+import { learned } from './ending.mjs';
 import { createWorkshop } from './make.mjs';
+import { git } from './git.mjs';
 import { closeBrowser, CHECK } from './chrome.mjs';
 import { rules as madeRules, seal } from './seal.mjs';
 import { kitFiles, writeKit } from './kit.mjs';
-import { redact, speech, squash, trimTo } from './text.mjs';
+import { redact, speech, squash } from './text.mjs';
 import { fromHere, send, fileIn, sendFile, sse, readBody, readMade, openMade } from './web.mjs';
 
 export const TEAM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -44,6 +48,23 @@ async function alreadyOpen(file) {
 }
 
 /**
+ * The sample's folders, copied into the state folder once, so that playing never changes the repo. The calendar mock
+ * becomes a git repository with a first commit, so a code mission ends on a real branch there.
+ */
+export async function sampleFolders(work) {
+  const from = path.join(TEAM, 'sample/home/work');
+  for (const name of fs.readdirSync(from)) {
+    const to = path.join(work, name);
+    if (fs.existsSync(to)) continue;
+    fs.cpSync(path.join(from, name), to, { recursive: true });
+    if (name !== 'calendar') continue;
+    await git(to, ['init', '-q', '-b', 'main']);
+    await git(to, ['config', 'user.name', 'Nell']); await git(to, ['config', 'user.email', 'nell@tubside.example']);
+    await git(to, ['add', '-A']); await git(to, ['commit', '-q', '--no-verify', '-m', 'Day view mock, as Gus left it']);
+  }
+}
+
+/**
  * home       where state and skills go (TEAM_HOME, else the real home)
  * dataHome   where the chats are read from (--data, else home)
  * sample     use the bundled month; its state is kept apart
@@ -54,10 +75,12 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   const logs = sample ? path.join(TEAM, 'sample/home') : dataHome ? path.resolve(dataHome) : home;
   const dir = path.join(home, '.ambition-team', sample ? 'sample' : '');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.chmodSync(path.join(home, '.ambition-team'), 0o700);
-  const scratch = path.join(dir, 'desk'); fs.mkdirSync(scratch, { recursive: true, mode: 0o700 }); // empty folder that talk and read calls start in
+  const scratch = path.join(dir, 'desk'); fs.mkdirSync(scratch, { recursive: true, mode: 0o700 }); // empty folder that quick calls start in
   const lock = path.join(dir, 'open.json'), there = await alreadyOpen(lock);
   if (there) throw Object.assign(new Error('The game is already open.'), { code: 'open', url: there });
   sweep();
+  const workRoot = path.join(dir, 'work');
+  if (sample) await sampleFolders(workRoot);
   const token = crypto.randomBytes(24).toString('base64url');
   // Work addresses carry their own signature, so that one made thing cannot open another.
   const sign = (id) => crypto.createHmac('sha256', token).update(id).digest('base64url').slice(0, 24);
@@ -65,14 +88,18 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   const store = createStore(dir), cast = loadCast(TEAM), versions = new Map();
   const firstName = sample ? meta.firstName ?? null : await realFirstName();
   const people = cast.people.map(({ id, name, role, makes }) => ({ id, name, role, makes }));
-  let engines = [], asks = readJson(path.join(dir, 'asks.json'), []), read = readJson(path.join(dir, 'read.json'), null), scanning = null, madePort = 0, own = null;
-  const regroup = () => weigh(asks);
-  regroup();
+  let engines = [], asks = readJson(path.join(dir, 'asks.json'), []), read = readJson(path.join(dir, 'read.json'), null), scanning = null, madePort = 0;
+  const plans = new Map(); // mission id -> { plan, questions }: what they heard before Go
+  const talks = new Map(); // who -> the last lines of the conversation with them, this session only
+  weigh(asks);
   const today = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA');
   const now = () => (sample ? read?.now ?? meta.now ?? new Date().toISOString() : new Date().toISOString());
   const skipped = () => store.data.skip.join();
-  const fresh = (r) => r && r.days === days && (r.skip ?? '') === skipped() && (sample || today(r.at) === today());
-  const publicRead = (r) => r && { ...r, findings: r.findings.filter((f) => !store.isWrong(f)).map((f) => ({ ...f, heard: store.wasTold(f) })) };
+  const fresh = (r) => r && r.days === days && (r.skip ?? '') === skipped() && Array.isArray(r.missions) && (sample || today(r.at) === today());
+  const board = (r) => (r?.missions ?? []).filter((m) => !store.isKilled(m));
+  const publicRead = (r) => r && { ...r, missions: board(r).map(publicMission) };
+  const saveRead = () => writeJson(path.join(dir, 'read.json'), read);
+  const mission = (id) => { const m = board(read).find((x) => x.id === id); if (!m) throw fail(404, 'That mission is not on the board.'); return m; };
 
   async function look() {
     const files = listLogs(logs, sample ? 0 : Date.now() - days * 864e5);
@@ -89,33 +116,38 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     const emit = (event, data) => { if (s.ctl.signal.aborted) return; const e = { event, data }; s.log.push(e); for (const f of s.subs) f(e); };
     const end = () => { s.over = true; if (scanning === s) scanning = null; for (const f of s.subs) f(null); };
     (async () => {
-      const files = await look();
+      await look();
       emit('people', { people });
-      const first = firstFact(files); if (first) emit('fact', first);
-      let lastProgress = null;
-      const r = await scanLogs({ home: logs, days, skip: store.data.skip, signal: s.ctl.signal, sample: sample ? { home: meta.home ?? '/Users/nell', now: meta.now } : null, onProgress: (p) => { lastProgress = p; emit('progress', p); } });
+      const r = await scanLogs({ home: logs, days, skip: store.data.skip, signal: s.ctl.signal, sample: sample ? { home: meta.home ?? '/Users/nell', now: meta.now, work: workRoot } : null, onProgress: (p) => emit('progress', p) });
       if (s.ctl.signal.aborted) return;
-      const groups = weigh(r.asks);
-      const { facts, counts, projects } = countFacts(r.asks, r.sessions, groups);
+      weigh(r.asks);
+      const { counts, projects } = countAsks(r.asks, r.sessions);
       asks = r.asks;
-      writeJson(path.join(dir, 'asks.json'), asks.map(({ id, t, engine, project, path: p, git, sessionId, file, text, pasted }) => ({ id, t, engine, project, path: p, git, sessionId, file, text, pasted })));
-      const before = new Set((read?.facts ?? []).map((f) => f.text)); // nobody says the same thing again tomorrow
-      facts.filter((f) => !before.has(f.text)).forEach((f) => emit('fact', f));
+      writeJson(path.join(dir, 'asks.json'), asks.map(({ id, t, engine, project, path: p, git: g, sessionId, file, text, pasted, cut }) => ({ id, t, engine, project, path: p, git: g, sessionId, file, text, pasted, cut })));
       Object.assign(counts, { files: r.covered.files, totalFiles: r.covered.totalFiles, unread: r.covered.unread, all: r.covered.all, scanMs: r.covered.ms });
-      const result = { at: new Date().toISOString(), now: r.now, days, skip, engines: engines.map(({ id, label, sessions, share }) => ({ id, label, sessions, share })), engine: null, counts, projects, facts: first ? [first, ...facts] : facts, findings: [], chatter: [], domain: '' };
-      if (!asks.length) { read = result; emit('done', result); return; }
+      // Work already started stays on the board until it is kept or killed, also through a new reading.
+      const open = new Set(works.list().filter((w) => !w.kept).map((w) => w.id)), carried = board(read).filter((m) => open.has(m.workId));
+      const result = { at: new Date().toISOString(), now: r.now, days, skip, engines: engines.map(({ id, label, sessions, share }) => ({ id, label, sessions, share })), engine: null, counts, projects, missions: [...carried], domain: '' };
+      carried.forEach((m) => emit('mission', publicMission(m)));
+      // A card started while this reading ran is on the old board only: it comes along whenever this one is put up.
+      const publish = () => {
+        const open = new Set(works.list().filter((w) => !w.kept).map((w) => w.id)), have = new Set(result.missions.map((m) => m.id));
+        if (read !== result) for (const m of board(read)) if (m.workId && open.has(m.workId) && !have.has(m.id)) { result.missions.push(m); emit('mission', publicMission(m)); }
+        read = result;
+      };
+      if (!asks.length) { publish(); emit('done', publicRead(result)); return; }
       try {
         result.engine = engineNow();
         emit('reading', { engine: result.engine });
         const t0 = Date.now();
-        const out = await reflect({ engine: result.engine, cwd: scratch, cast, store, asks, now: r.now, days, facts: result.facts, projects, firstName, signal: s.ctl.signal, onFinding: (f) => { result.findings.push(f); read = result; emit('finding', f); }, onChatter: (c) => emit('chatter', c) });
-        Object.assign(result, { chatter: out.chatter, domain: out.domain }); counts.readMs = Date.now() - t0; counts.dropped = out.dropped;
-        if (!out.findings.length) throw new EngineError('failed', 'The answer had nothing in it that could be checked.', result.engine);
-        read = result; writeJson(path.join(dir, 'read.json'), read);
+        const out = await readMissions({ engine: result.engine, cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
+        result.domain = out.domain; result.left = out.left; counts.readMs = Date.now() - t0; counts.dropped = out.dropped;
+        if (!out.missions.length) throw new EngineError('failed', 'The answer had nothing in it that could be checked.', result.engine);
+        publish(); saveRead();
         emit('done', publicRead(read));
       } catch (e) {
         if (s.ctl.signal.aborted) return; // another reading has taken its place
-        read = result;
+        publish();
         emit('error', e instanceof EngineError ? e.toJSON() : { code: 'failed', message: e.message, engine: result.engine });
         emit('done', publicRead(result));
       }
@@ -123,14 +155,14 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     return s;
   }
   async function scanRoute(req, res, url) {
-    const out = sse(req, res);
-    if (scanning && url.searchParams.get('fresh') === '1') { scanning.ctl.abort(); scanning = null; }
-    if (!scanning && url.searchParams.get('fresh') !== '1' && fresh(read) && read.findings.length) {
+    const out = sse(req, res), again = url.searchParams.get('fresh') === '1';
+    if (scanning && again) { scanning.ctl.abort(); scanning = null; }
+    if (!scanning && !again && fresh(read) && read.missions.length) {
       const r = publicRead(read);
       out.event('people', { people });
       out.event('progress', { files: r.counts.files, totalFiles: r.counts.totalFiles, sessions: r.counts.sessions, asks: r.counts.asks });
-      r.facts.forEach((f) => out.event('fact', f)); out.event('reading', { engine: r.engine, cached: true });
-      r.findings.forEach((f) => out.event('finding', f)); r.chatter.forEach((c) => out.event('chatter', c));
+      out.event('reading', { engine: r.engine, cached: true });
+      r.missions.forEach((m) => out.event('mission', m));
       out.event('done', r); return out.end();
     }
     const s = (scanning ??= startScan());
@@ -139,59 +171,33 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     s.subs.add(on); res.on('close', () => s.subs.delete(on));
   }
 
-  async function talkRoute(req, res, b) {
-    if (!cast.person(b.who)) throw fail(404, 'Nobody here has that name.');
-    if (!squash(b.text)) throw fail(400, 'Say something first.');
+  /** Kick off: the plan in one sentence and at most one question. Fast: the quick model. */
+  async function planRoute(req, res, m) {
     if (!engines.length) await look();
     const engine = engineNow(), out = sse(req, res), ctl = new AbortController();
     res.on('close', () => ctl.abort());
     try {
-      await talk({ engine, cwd: scratch, cast, store, asks, now: now(), read, who: b.who, text: String(b.text), firstName, works: works.list(), signal: ctl.signal, onDelta: (text) => out.event('delta', { text }), onOffer: (o) => out.event('offer', o), onRule: (r) => out.event('rule', r) });
-      out.event('done', {});
+      const p = await makePlan({ engine, cwd: scratch, cast, store, asks, mission: m, made: works.teamSoFar(), now: now(), firstName, signal: ctl.signal, onDelta: (text) => out.event('delta', { text }) });
+      plans.set(m.id, p);
+      out.event('questions', p.questions);
+      out.event('done', { plan: p.plan });
     } catch (e) { out.event('error', e instanceof EngineError ? e.toJSON() : { code: 'failed', message: e.message, engine }); }
     out.end();
   }
-
-  /** "That's not right", with what is true. The one who said it answers, and the claim changes or goes. */
-  async function correctRoute(req, res, f, text) {
-    const engine = engineNow(), out = sse(req, res), ctl = new AbortController();
-    res.on('close', () => ctl.abort());
-    try {
-      await correct({ engine, cwd: scratch, cast, store, asks, now: now(), days, facts: read.facts, finding: f, text, firstName, signal: ctl.signal, onDelta: (d) => out.event('delta', { text: d }), onFinding: (next) => {
-        if (next) { read.findings = read.findings.map((x) => (x.id === f.id ? next : x)); store.addOffer(next.offer); store.addTold(next); writeJson(path.join(dir, 'read.json'), read); }
-        out.event('finding', { finding: next && { ...next, heard: true } });
-      } });
-      out.event('done', {});
-    } catch (e) { out.event('error', e instanceof EngineError ? e.toJSON() : { code: 'failed', message: e.message, engine }); }
-    out.end();
-  }
-
-  async function makeRoute(b) {
+  /** Go: the answers go into the brief; the job starts in the project. */
+  async function goRoute(m, b) {
+    if (m.workId) throw fail(409, 'That one is already started.');
     if (!engines.length) await look();
-    engineNow();
-    const finding = read?.findings?.find((f) => f.id === b.findingId || (b.offerId && f.offer.id === b.offerId));
-    const offer = b.offerId ? store.data.offers[b.offerId] ?? finding?.offer : finding?.offer ?? (b.title || b.brief ? { title: b.title || trimTo(b.brief, 50), brief: b.brief || b.title, format: b.format, project: b.project } : null);
-    if (!offer) throw fail(404, 'That offer is gone. Ask again.');
-    const format = FORMATS.includes(b.format) && !b.offerId && !b.findingId ? b.format : offer.format;
-    // Only somebody who makes that form can make it.
-    const who = [b.who, offer.who, cast.format(format)?.owner].find((x) => cast.person(x)?.makes.includes(format) || (cast.person(x) && !cast.format(format)));
-    if (!who) throw fail(400, 'Who should make it?');
-    // Folder paths are only ever taken from the logs, never from the request.
-    const project = read?.projects?.find((p) => p.name === offer.project);
-    const w = works.create({ who, format: FORMATS.includes(format) ? format : cast.person(who).makes[0], title: offer.title, brief: offer.brief, project: offer.project ?? null, projectPath: project?.path ?? null, readProject: b.readProject === true, finding, from: b.from ? works.get(b.from).id : null });
-    return { id: w.id, who: w.who };
+    const p = plans.get(m.id); if (!p) throw fail(409, 'Hear the plan first.');
+    const engine = engineNow(), given = b.answers && typeof b.answers === 'object' ? b.answers : {};
+    // Only answers to the questions that were asked, as their own words: one of the options, or a few typed words.
+    const answers = Object.fromEntries(p.questions.filter((q) => typeof given[q.id] === 'string' && squash(given[q.id])).map((q) => [q.text, speech(redact(given[q.id]), 200)]));
+    m.lands = landsFor(m, { engine, workRoot });
+    const w = works.create(m, { plan: p.plan, answers });
+    m.workId = w.id; saveRead(); store.addStarted(m);
+    store.remember(m.who, 'started', `They kicked off "${m.title}".`, 5);
+    return { workId: w.id };
   }
-  function biggerRoute(id, b) {
-    const w = works.get(id), f = cast.format(b.format);
-    if (!f || FORMATS.indexOf(f.id) <= FORMATS.indexOf(w.format)) throw fail(400, 'That is not a bigger form.');
-    if (w.state !== 'ready') throw fail(409, 'It is not finished.');
-    works.keep(id); // good enough to take further is good enough to hang up
-    const maker = cast.person(b.who)?.makes.includes(f.id) ? b.who : f.owner;
-    const n = works.create({ who: maker, format: f.id, title: w.title, brief: `The same idea as "${w.title}" (${THING[w.format]}), now as ${THING[f.id]}. The first brief was: ${w.brief}`.slice(0, 3000), project: w.project, projectPath: w.projectPath, readProject: w.readProject, finding: w.finding, from: w.id, fromVersion: w.version });
-    store.remember(w.who, 'bigger', `They took "${w.title}" further: from ${THING[w.format]} to ${THING[f.id]}, made by ${cast.person(maker).name}.`, 7);
-    return { id: n.id, who: maker };
-  }
-
   function eventsRoute(req, res, id) {
     const w = works.get(id), ended = () => ['ready', 'failed'].includes(w.state), past = works.events(w);
     const last = +(req.headers['last-event-id'] ?? 0);
@@ -202,6 +208,35 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     for (const e of [...past]) { if (e.n > last || last > past.length) on(e); if (final(e)) return; }
     w.subs.add(on); res.on('close', () => w.subs.delete(on));
   }
+  /** Talking to one teammate: their answer streams; anything asked of them becomes a mission on the board. */
+  async function talkRoute(req, res, b) {
+    const p = cast.person(b.who), text = typeof b.text === 'string' ? speech(redact(b.text), 1000) : '';
+    if (!p) throw fail(404, 'Nobody here has that name.');
+    if (!text) throw fail(400, 'Say something.');
+    if (!read) throw fail(409, 'They have not read your month yet.');
+    if (!engines.length) await look();
+    const engine = engineNow(), out = sse(req, res), ctl = new AbortController(), history = talks.get(p.id) ?? [];
+    res.on('close', () => ctl.abort());
+    try {
+      const r = await talkTo({ engine, cwd: scratch, cast, store, asks, board: board(read), made: works.teamSoFar(), projects: read.projects ?? [], who: p.id, text, history, now: now(), firstName, workRoot, signal: ctl.signal, onDelta: (t) => out.event('delta', { text: t }) });
+      talks.set(p.id, [...history, { who: 'player', text }, { who: p.id, text: r.said }].slice(-6));
+      store.remember(p.id, 'talk', `They said to ${p.name}: ${text}`, 5);
+      if (r.mission) { read.missions.push(r.mission); saveRead(); out.event('mission', publicMission(r.mission)); }
+      out.event('done', { text: r.said });
+    } catch (e) { out.event('error', e instanceof EngineError ? e.toJSON() : { code: 'failed', message: e.message, engine }); }
+    out.end();
+  }
+  async function endingRoute(write, b = {}) {
+    if (!engines.length) await look();
+    const engine = ['claude', 'codex', 'gemini'].includes(b.engine) ? b.engine : engineNow();
+    // Said again only when something happened since.
+    const sig = JSON.stringify([works.list().map((w) => [w.id, w.kept, w.version, w.state]), store.data.killed.length, Object.values(store.data.rules).flat().length]);
+    if (store.data.ending?.sig !== sig) store.data.ending = { sig, lines: await learned({ engine, cwd: scratch, cast, store, works: works.list(), missions: read?.missions ?? [], now: now(), firstName }) };
+    store.save();
+    const kit = { home, engine, cast, store, sample };
+    const files = kitFiles(kit).map(({ kind, who, path: p, state, lines }) => ({ kind, who, path: p, state, ...(lines && { lines }) }));
+    return { lines: store.data.ending.lines, engine, files, sample, ...(write && writeKit(kit)) };
+  }
 
   async function api(req, res, url) {
     const given = Buffer.from(String(req.headers.k ?? req.headers['x-k'] ?? url.searchParams.get('k') ?? '')), want = Buffer.from(token);
@@ -209,53 +244,51 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     let parts; try { parts = url.pathname.split('/').map(decodeURIComponent); } catch { throw fail(400, 'That is not an address.'); }
     const [, , a, id, act] = parts, post = req.method === 'POST';
     if (!post && req.method !== 'GET') throw fail(405, 'No.');
-    const b = post ? await readBody(req) : null, said = (x, max = 300) => (typeof x === 'string' ? speech(redact(x), max) : '');
+    const b = post ? await readBody(req) : null;
     const key = `${req.method} ${a}${act ? `/${act}` : ''}`;
     switch (key) {
-      case 'GET hello': await look(); return send(res, 200, { engines, engine: chooseEngine(engines, store.data.engine), sample, hasRead: !!(fresh(read) && read.findings.length), user: { firstName }, people });
+      case 'GET hello': await look(); return send(res, 200, { engines, engine: chooseEngine(engines, store.data.engine), sample, hasRead: !!(fresh(read) && read.missions.length), from: startedFrom(), user: { firstName }, people });
       case 'POST engine': { if (!engines.length) await look(); if (!engines.some((e) => e.id === b.id && e.installed)) throw fail(400, 'That one is not on this computer.'); store.data.engine = b.id; store.save(); warmUp(b.id); return send(res, 200, { engine: b.id }); }
       case 'POST reads': { // which AI's chats may be read
         if (!['claude', 'codex', 'gemini'].includes(b.id)) throw fail(400, 'Which one?');
         store.data.skip = [...store.data.skip.filter((x) => x !== b.id), ...(b.on === false ? [b.id] : [])].sort(); store.save(); await look();
         // Turned off means not used from now on, also in what was already read.
-        if (b.on === false && asks.some((x) => x.engine === b.id)) { asks = asks.filter((x) => x.engine !== b.id); regroup(); writeJson(path.join(dir, 'asks.json'), asks.map(({ group, ...x }) => x)); read = null; fs.rmSync(path.join(dir, 'read.json'), { force: true }); }
-        return send(res, 200, { engines, hasRead: !!(fresh(read) && read.findings.length) });
-      }
-      case 'POST own': { // from the sample month to their own
-        if (!sample) throw fail(400, 'These are your own chats.');
-        own ??= await createGame({ home, days, quiet }).catch((e) => { if (e.code !== 'open') throw e; return { url: e.url, close() {} }; });
-        return send(res, 200, { url: own.url });
-      }
-      case 'GET lines': return send(res, 200, oldLines(asks, cast.people));
-      case 'POST ending': {
-        if (store.data.ending) return send(res, 200, store.data.ending);
-        const e = await lastWords({ engine: engineNow(), cwd: scratch, cast, store, read, works: works.list(), now: now(), firstName });
-        if (e) { store.data.ending = e; store.save(); }
-        return send(res, 200, e ?? { lines: [], title: '' });
+        if (b.on === false && asks.some((x) => x.engine === b.id)) { asks = asks.filter((x) => x.engine !== b.id); weigh(asks); writeJson(path.join(dir, 'asks.json'), asks.map(({ group, ...x }) => x)); read = null; fs.rmSync(path.join(dir, 'read.json'), { force: true }); }
+        return send(res, 200, { engines, hasRead: !!(fresh(read) && read.missions.length) });
       }
       case 'GET scan': return scanRoute(req, res, url);
       case 'POST talk': return talkRoute(req, res, b);
-      case 'POST make': return send(res, 200, await makeRoute(b));
+      case 'POST mission/plan': return planRoute(req, res, mission(id));
+      case 'POST mission/go': return send(res, 200, await goRoute(mission(id), b));
+      case 'POST mission/kill': {
+        const m = mission(id);
+        if (m.workId && works.list().some((w) => w.id === m.workId)) await works.kill(m.workId);
+        store.addKilled(m); store.remember(m.who, 'killed', `They killed "${m.title}" from the board.`, 6);
+        return send(res, 200, { ok: true });
+      }
+      case 'GET sessions': { // the viewer: their own chats, read from the files on this computer when asked
+        if (!id) return send(res, 200, { ...listSessions(read ? asks : [], url.searchParams.get('q') ?? ''), read: !!read });
+        const r = read && await readSession(asks, id); if (!r) throw fail(404, 'There is no such chat.');
+        return send(res, 200, r);
+      }
       case 'GET work': return send(res, 200, works.list());
-      case 'GET work/events': return eventsRoute(req, res, id);
+      case 'GET work/events': works.get(id); return eventsRoute(req, res, id);
       case 'GET work/copy': { const f = works.copy(id); res.writeHead(200, { 'content-type': f.type, 'content-disposition': `attachment; filename="${f.name}"`, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); return res.end(f.body); }
-      case 'POST work/keep': return send(res, 200, works.keep(id));
-      case 'POST work/back': { const w = works.back(id, said(b.text)); return send(res, 200, { id: w.id, who: w.who, version: w.version }); }
-      case 'POST work/bigger': return send(res, 200, biggerRoute(id, b));
+      case 'POST work/keep': return send(res, 200, await works.keep(id));
+      case 'POST work/redo': { const w = await works.redo(id, typeof b.note === 'string' ? speech(redact(b.note), 600) : ''); return send(res, 200, { id: w.id, who: w.who, version: w.version }); }
+      case 'POST work/kill': {
+        const w = works.get(id), m = read?.missions?.find((x) => x.id === w.missionId);
+        const r = await works.kill(id);
+        if (m) { store.addKilled(m); }
+        return send(res, 200, r);
+      }
       case 'POST work/stop': return send(res, 200, works.stop(id));
       case 'GET memory': {
         if (!cast.person(id)) throw fail(404, 'Nobody here has that name.');
-        return send(res, 200, { rules: store.rules(id), facts: store.data.memories.filter((m) => m.kind === 'wrong' && m.text.startsWith(`${cast.person(id).name} said`)).map((m) => ({ text: m.text.split('They corrected it: ')[1] })).filter((m) => m.text), memories: store.known(id).slice(-30).reverse().map((m) => ({ text: m.text, kind: m.kind, at: m.t })) });
+        return send(res, 200, { rules: store.rules(id), memories: store.known(id).slice(-30).reverse().map((m) => ({ text: m.text, kind: m.kind, at: m.t })) });
       }
-      case 'POST finding/wrong': {
-        const f = read?.findings?.find((x) => x.id === id); if (!f) throw fail(404, 'They did not say that.');
-        if (said(b.text)) return correctRoute(req, res, f, said(b.text, 600));
-        if (!store.isWrong(f)) { store.addWrong(f, ''); store.remember(f.who, 'wrong', `You said "${f.title}" and they said it was not right.`, 9); }
-        return send(res, 200, { ok: true });
-      }
-      case 'POST finding/heard': { const f = read?.findings?.find((x) => x.id === id); if (f) store.addTold(f); return send(res, 200, { ok: !!f }); }
-      case 'GET kit': return send(res, 200, { engine: engineNow(), files: kitFiles({ home, engine: engineNow(), cast, store, sample }), sample });
-      case 'POST kit': { const engine = ['claude', 'codex', 'gemini'].includes(b.engine) ? b.engine : engineNow(); return send(res, 200, { engine, ...writeKit({ home, engine, cast, store, sample }) }); }
+      case 'GET ending': return send(res, 200, await endingRoute(false));
+      case 'POST ending': return send(res, 200, await endingRoute(true, b));
       default: throw fail(404, 'There is nothing here.');
     }
   }
@@ -293,7 +326,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
       const m = /^\/m\/(w[0-9a-f]{10})\/([\w-]{24})\/v(\d{1,3})\/([^?#]+)/.exec(req.url);
       const ok = m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign(m[1])));
       // The thing itself, its picture, the 3D library. Whatever else a maker left in the folder stays there.
-      const root = ok && works.versionDir(m[1], +m[3]), name = root && [cast.format(works.get(m[1]).format).file, 'shot.jpg', 'film.mp4', 'three.module.js'].find((n) => n === m[4]);
+      const root = ok && works.versionDir(m[1], +m[3]), name = root && works.servable(m[1]).find((n) => n === m[4]);
       if (!name || !fileIn(root, name)) throw fail(404, 'There is nothing here.');
       // Opened as a page of its own it could move itself anywhere. In the game's frame it cannot.
       if (req.headers['sec-fetch-dest'] === 'document' && req.headers['x-check'] !== CHECK) throw fail(403, 'Open it in the game.');
@@ -313,6 +346,6 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
 
   return {
     url, port: gamePort, madePort, token, dir, works, store, cast, ready: warm,
-    async close() { await own?.close(); scanning?.ctl.abort(); works.stopAll(); killAll(); fs.rmSync(lock, { force: true }); await closeBrowser(); for (const s of [game, made]) { s.closeAllConnections?.(); await new Promise((r) => s.close(r)); } },
+    async close() { scanning?.ctl.abort(); works.stopAll(); killAll(); fs.rmSync(lock, { force: true }); await closeBrowser(); for (const s of [game, made]) { s.closeAllConnections?.(); await new Promise((r) => s.close(r)); } },
   };
 }

@@ -1,14 +1,9 @@
 ---
-id: world
-dim: 3
 label: 3D world
-file: index.html
-maxMinutes: 4
-makers: designer, engineer
 ---
 # Make: world
 
-One **`index.html`** with a small 3D place you can look round, built with three.js. It makes something from the player's work into somewhere you can stand. A backlog becomes a queue of people out of a shop door. A month becomes a street. A floor plan of who waits for whom. You understand it because of where things are and how big they are.
+One self-contained HTML file, named in the job, with a small 3D place you can look round, built with three.js. It makes something from the player's work into somewhere you can stand. A backlog becomes a queue of people out of a shop door. A month becomes a street. A floor plan of who waits for whom. You understand it because of where things are and how big they are.
 
 ## Decide what the space means
 

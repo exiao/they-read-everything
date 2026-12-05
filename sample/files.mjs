@@ -259,9 +259,58 @@ files['roadmap/q1-ideas.md'] = `# Q1 ideas (unsorted)
 Team in Q1: Gus, half of Priti, and whoever we hire.
 `;
 
-files['calendar/day-view.html'] = `<!doctype html><meta charset="utf-8"><title>Day view mock</title>
-<style>body{font:14px sans-serif}.day{position:relative;width:320px;height:560px;border:1px solid #999}.b{position:absolute;left:6px;width:140px;background:#88a;color:#fff;padding:4px;box-sizing:border-box}</style>
+files['calendar/day-view.html'] = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Day view mock</title>
+<style>body{font:14px sans-serif;margin:16px}.day{position:relative;width:320px;height:560px;border:1px solid #999;background:repeating-linear-gradient(#fff 0 69px,#eee 69px 70px)}.b{position:absolute;width:150px;background:#88a;color:#fff;padding:4px;box-sizing:border-box;cursor:grab;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}</style>
 <!-- 9:00 is 0px, one hour is 70px. Table 1 left, table 2 right. Drag still jumps on drop, see Tue 17 Nov. Ask Gus. -->
-<div class="day"><div class="b" style="top:0;height:70px">9:00 Biscuit</div><div class="b" style="top:105px;height:105px">10:30 Admiral, big</div><div class="b" style="top:70px;left:160px;height:35px">10:00 Susan, nails</div></div>
+<div class="day" id="day"></div>
 <button>Submit</button>
+<script src="day-view.js"></script>
+`;
+
+files['calendar/day-view.js'] = `// Day view mock. Bookings from the export, Tuesday 17 Nov, The Damp Corgi.
+const HOUR = 70, START = 9, TABLES = [6, 164];
+const bookings = [
+  { time: '09:00', mins: 60, table: 0, dog: 'Biscuit', what: 'wash and dry' },
+  { time: '10:00', mins: 30, table: 1, dog: 'Susan', what: 'nails' },
+  { time: '10:30', mins: 90, table: 0, dog: 'Admiral', what: 'full groom, big' },
+  { time: '13:00', mins: 60, table: 1, dog: 'Dr. Paws', what: 'de-shed' },
+];
+const day = document.getElementById('day');
+const topOf = (t) => { const [h, m] = t.split(':').map(Number); return (h - START) * HOUR + (m / 60) * HOUR; };
+const timeAt = (y) => { const m = Math.round(y / HOUR * 60); return String(START + Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+
+function draw() {
+  day.innerHTML = '';
+  for (const b of bookings) {
+    const el = document.createElement('div');
+    el.className = 'b';
+    el.style.top = topOf(b.time) + 'px';
+    el.style.left = TABLES[b.table] + 'px';
+    el.style.height = (b.mins / 60) * HOUR + 'px';
+    el.textContent = b.time + ' ' + b.dog + ', ' + b.what;
+    el.onmousedown = (e) => drag(e, b, el);
+    day.appendChild(el);
+  }
+}
+
+// Mouse only. Snaps to 15 minutes on drop.
+function drag(e, b, el) {
+  const startY = e.clientY, startTop = topOf(b.time);
+  const move = (m) => { el.style.top = startTop + (m.clientY - startY) + 'px'; };
+  const up = (m) => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    const y = startTop + (m.clientY - startY);
+    // snap: quarter hours
+    const snapped = Math.round(y / (HOUR / 4)) * (HOUR / 4) + HOUR / 4;
+    b.time = timeAt(snapped);
+    const x = m.clientX - day.getBoundingClientRect().left;
+    b.table = x > 160 ? 1 : 0;
+    draw();
+  };
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', up);
+}
+
+draw();
 `;

@@ -20,7 +20,10 @@ const SECRETS = [
   /(?<![A-Za-z0-9+/=_.-])(?=[A-Za-z0-9+/]*[+/])(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*\d)(?![a-z]+\/[a-z]+\/)[A-Za-z0-9+/]{40}(?![A-Za-z0-9+/_.-])/g,
 ];
 // name = value, "password is hunter2": keep the name, drop the value.
-const ASSIGNED = /((?:[A-Za-z0-9]+[_-]){0,4}(?:api[_ -]?key|access[_ -]?key|secret[_ -]?key|private[_ -]?key|token|secret|passwd|password|pass ?word|pa\u00dfwort|passwort|kennwort|contrase\u00f1a|mot de passe|senha|passcode|passphrase|pwd|otp)s?["']?\s*(?:=|:|=>|\bis\b:?)\s*["'`]?)([^\s"'`,;]{4,})/gi;
+const NAMED = String.raw`((?:[A-Za-z0-9]+[_-]){0,4}(?:api[_ -]?key|access[_ -]?key|secret[_ -]?key|private[_ -]?key|token|secret|passwd|password|pass ?word|pa\u00dfwort|passwort|kennwort|contrase\u00f1a|mot de passe|senha|passcode|passphrase|pwd|otp)s?["']?\s*(?:=|:|=>|\bis\b:?)\s*`;
+const ASSIGNED = new RegExp(`${NAMED}["'\`]?)([^\\s"'\`,;]{4,})`, 'gi');
+// The same, in quotes and with spaces in it ("correct horse battery staple"): all of it goes, up to the closing quote.
+const QUOTED_SECRET = new RegExp(`${NAMED})(["'\`])((?:(?!\\2)[^\\n]){1,200}?\\s(?:(?!\\2)[^\\n]){0,200}?)\\2`, 'gi');
 const PLAIN_AFTER_IS = /^(?:wrong|right|not|the|a|an|too|missing|expired|invalid|in|on|set|still|required|working|broken|there|being|what|correct|incorrect|gone|used|stored|safe|bad|good|empty|null|undefined|true|false|optional|\[redacted\])[.!?)]*$/i;
 const URL_LOGIN = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
 const URL_SECRET = /([?&#](?:k|key|api_?key|token|access_token|refresh_token|id_token|code|sig|signature|secret|auth|password|x-amz-[a-z-]+)=)[^&\s#"')]+/gi;
@@ -51,6 +54,7 @@ export function redact(s) {
   let out = visible(s);
   for (const re of SECRETS) out = out.replace(re, '[redacted]');
   out = out.replace(URL_LOGIN, '$1[redacted]@').replace(URL_SECRET, '$1[redacted]');
+  out = out.replace(QUOTED_SECRET, '$1$2[redacted]$2');
   out = out.replace(ASSIGNED, (m, name, value) => {
     const spoken = /\bis\b:?\s*["'`]?$/i.test(name) || /:\s+["'`]?$/.test(name);
     if (spoken && (PLAIN_AFTER_IS.test(value) || (/:\s*["'`]?$/.test(name) && /^[a-z]+[.!?)]*$/.test(value) && !/pass|pwd|otp/i.test(name)))) return m;

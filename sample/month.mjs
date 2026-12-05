@@ -176,6 +176,9 @@ const S = [
   [C, 'deposits', '2026-12-02 14:30', [
     ['theres a goldendoodle called kevin with 6 no shows at 4 salons lol. is that a bug', 'The rows look valid. It appears to be a real customer.', 2],
     ['ok not a bug. just kevin', 'Just Kevin.', 0]]],
+  [X, 'calendar', '2026-12-02 17:05', [
+    ['three salons try the day view on their phones monday. drag still doesnt work on a phone and it still jumps when you let go', 'I can add touch support and look at the snap. Should I change day-view.js?', 4],
+    ['not now. gus will do it after the waitlist', 'Understood.', 0]]],
   [C, 'roadmap', '2026-12-02 23:10', [
     ['what should i actually do about deposits', 'There are several factors to consider.', 2],
     ['just tell me', 'It depends on your priorities.', 0]]],

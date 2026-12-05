@@ -1,184 +1,232 @@
-// The reflection: one model call that reads the strongest memories per person and says one true thing each.
-// The shapes it must return are checked here. A quote the player never typed does not get through.
+// The reading: one model call reads the month and proposes up to five Missions. Code checks every one of them:
+// the quote was typed (verbatim), its date and project come from the log, the chat count is counted, the folder and
+// its git state are looked at on disk, the file name and where it lands are decided here. Then a quick fact check.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { run } from './engines.mjs';
-import { newId, retrieve } from './memory.mjs';
+import { retrieve } from './memory.mjs';
 import { fill, askLineWithId, dayOf, dayTime, weekday } from './prompts.mjs';
-import { findQuote, jsonStream, speech, squash, trimTo, words } from './text.mjs';
-import { chatsOf, distinct, sittings, spoken } from './facts.mjs';
+import { findQuote, jsonStream, speech, squash, trimTo, words, stem } from './text.mjs';
+import { chatsOf, distinct, sittings, spoken } from './asks.mjs';
 import { aiTurns } from './logs.mjs';
 import { fileNames } from './folder.mjs';
-import { FORMATS } from './cast.mjs';
+import { headOf } from './git.mjs';
+import { KINDS, EXT } from './cast.mjs';
+import crypto from 'node:crypto';
+import { sessionOf } from './sessions.mjs';
 
-const PER_PERSON = 14, ALL = 250;
-const SHAPE = `Return only JSON, one object per line, no code fence:
-{"kind":"finding","who":"<person id>","title":"max 8 words","did":"You ... one sentence","quote":"their exact words, max 160 characters, from one memory","quoteFrom":"m0","evidence":["m0"],"should":"one sentence","why":"one sentence","offer":{"format":"words|labels|page|motion|world|film|game","title":"","line":"what you say offering it","brief":"90 to 160 words for the maker","project":null}} (six: one for each person, the strongest first)
-{"kind":"chatter","a":"<person id>","b":"<person id>","lines":[{"who":"<person id>","text":"max 60 characters"}]} (five)
-{"kind":"domain","domain":"their field, at most 5 words"}`;
+const PER_PERSON = 14, ALL = 250, TURNS = 90, MOST = 5, BIG = new Set(['world', 'film', 'game']);
+// What the fact check may read: every typed line from just before the first cited one to the end of each cited chat. A chat
+// too long for this is not checked in part: its card stays off the board.
+const RECORD_BUDGET = 60000;
 
-const COUNT = /\b(\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|dozens of|twenty)\s+(times|sessions|chats|conversations)\b/gi;
+/** ~/code/shop for a folder in the home folder; the whole path otherwise (also the game's own folder under TEAM_HOME). */
+export const tilde = (p) => (p && (p === os.homedir() || p.startsWith(os.homedir() + path.sep)) ? `~${p.slice(os.homedir().length)}` : p);
+export const slugOf = (s, max = 40) => { const w = squash(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); return (w.length <= max ? w : w.slice(0, max).replace(/-[^-]*$/, '')) || 'work'; };
+/** The job a mission becomes has the same number, so that where it lands is known before it starts. */
+export const workIdOf = (m) => `w${m.id.slice(1)}`;
+const LINK = /^(?:a|an|the|of|to|for|and|or|but|with|without|where|when|that|which|who|in|on|at|by|from|so|your|their|its|is|are|was|into|about)$/i;
+/** At most n words, never ending on one that leads somewhere ("the", "where"). */
+const upTo = (s, n, more = '') => {
+  let w = speech(s, 300).split(/\s+/); if (w.length <= n) return w.join(' ');
+  w = [w[0], ...w.slice(1).filter((x) => !/^(?:a|an|the)$/i.test(x))]; // "a", "an" and "the" go before any word that means something
+  if (w.length <= n) return w.join(' ');
+  let l = w.slice(0, n);
+  // Cut where a clause ends, if one does far enough in, so that it never stops in the middle of a thought.
+  const end = l.findLastIndex((x, i) => i >= 4 && /[,;:.!?]$/.test(x));
+  if (end >= 0) return l.slice(0, end + 1).join(' ').replace(/[,;:]$/, '.');
+  while (l.length > 3 && LINK.test(l.at(-1).replace(/[,;:]$/, ''))) l.pop();
+  return l.join(' ').replace(/[,;:]$/, '') + more;
+};
 
-const N = { one: 1, a: 1, an: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, half: 0.5 };
-const LASTED = /\b(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|half an)( and a half)? (hours?|minutes?)\b( and a half)?(?! (?:slot|script|call|film|video|game|read|appointment|version|demo|walk))/gi;
-const RANGE = /\b([01]?\d|2[0-3]):([0-5]\d)\s*(?:to|until|and|-)\s*([01]?\d|2[0-3]):([0-5]\d)\b/;
-/** "Two hours" beside "20:25 to 21:56": a length of time is worked out here, never taken from the model. real: the lengths the records hold, in ms, the likeliest first. */
-export function fixLengths(text, real, from = text) {
-  const r = RANGE.exec(from), span = r && (((+r[3] * 60 + +r[4]) - (+r[1] * 60 + +r[2]) + 1440) % 1440) * 6e4, all = span ? [span] : real;
-  if (!all.length) return text;
-  return text.replace(LASTED, (m, n, half, unit, after) => {
-    const ms = ((Number(n) || N[n.toLowerCase().split(' ')[0]] || 1) + (half || after ? 0.5 : 0)) * (/^h/i.test(unit) ? 36e5 : 6e4);
-    if (all.some((x) => Math.abs(x - ms) <= Math.max(6e4, x * 0.07))) return m;
-    return spoken(all[0]);
-  });
+/**
+ * How a job meets the project:
+ *   repo    on a branch of their git project (code, and the text kinds, which belong in a repo)
+ *   patch   code with Gemini, which cannot be held to one folder: a patch file
+ *   folder  a folder that is not git: Keep copies the file in
+ *   local   it stays with the team (no folder; or a world, film or game, which would need the 3D library or a video beside it in their repo)
+ */
+export function placeOf({ kind, project: p }, engine) {
+  if (kind === 'code') return engine === 'gemini' ? 'patch' : 'repo';
+  if (p?.git) return ['doc', 'table', 'page'].includes(kind) ? 'repo' : 'local';
+  return p?.path ? 'folder' : 'local';
 }
+/** Where a mission ends up. Decided here, never by the model. */
+export function landsFor(m, { engine, workRoot }) {
+  const { project: p, deliverable: d } = m, local = (file) => tilde(path.join(workRoot, workIdOf(m), file));
+  return {
+    patch: () => local(`${m.slug}.patch`),
+    repo: () => `${d.file ? `${d.file} on ` : ''}branch team/${m.slug} in ${tilde(p.path)}`,
+    folder: () => tilde(path.join(p.path, d.file)),
+    local: () => local(d.file),
+  }[placeOf({ kind: d.kind, project: p }, engine)]();
+}
+/** Titles and reasons within their length, and the branch name and landing place that follow from the title. */
+export function settle(m, ctx) {
+  const title = upTo(m.said.title, 8), why = upTo(m.said.why, 14, '…'), slug = slugOf(title);
+  const file = m.deliverable.kind === 'code' ? null : m.fileFrom ? m.deliverable.file : `${slugOf(title, 50)}${EXT[m.deliverable.kind]}`;
+  const out = { ...m, title, why, slug, deliverable: { ...m.deliverable, file } };
+  return { ...out, lands: landsFor(out, ctx) };
+}
+/** What the board and the recording see. The brief and the evidence stay in the server. */
+export const publicMission = (m) => m && ({ id: m.id, who: m.who, from: m.from ?? 'month', title: m.title, why: m.why, quote: m.quote, deliverable: m.deliverable, project: { name: m.project.name, path: m.project.path, git: m.project.git }, lands: m.lands, workId: m.workId ?? null });
 
-/** Turns what the model said into a Finding, or null with a reason. Dates, projects and counts come from the logs. */
-export function checkFinding(raw, { asks, byId, cast, projects, store, used = new Set() }) {
-  const no = (reason) => ({ finding: null, reason });
-  const person = cast.person(raw?.who);
-  if (!person || !raw.title || !raw.did || !raw.should || !raw.why) return no('shape');
+/** Folder and git state, looked at now. A folder that is gone, or two folders under one name, cannot be used. */
+async function onDisk(p) {
+  if (!p?.path) return { name: p?.name ?? null, path: null, git: false };
+  let dir = false; try { dir = fs.statSync(p.path).isDirectory(); } catch { /* gone */ }
+  return { name: p.name, path: dir ? p.path : null, git: dir && !!(await headOf(p.path)) };
+}
+/** The busiest projects as they are on disk now, and the lines a prompt shows for them. */
+export const projectsOnDisk = (projects) => Promise.all(projects.slice(0, 20).map(async (p) => ({ ...p, ...(await onDisk(p)) })));
+export const projectLines = (shown) => shown.map((p) => `${p.name} · ${p.sessions} chats · folder: ${p.path ? 'yes' : 'no'} · git: ${p.git ? 'yes' : 'no'}${p.path ? ` · files: ${fileNames(p.path, 30, 3).join(', ') || 'none'}` : ''}`).join('\n') || 'none';
+
+/**
+ * Turns what the model said into a Mission, or { reason } when it cannot stand.
+ * ctx: { asks, byId, cast, projects, store, used, load: Map(who -> n), engine, workRoot }
+ */
+export async function checkMission(raw, ctx) {
+  const { asks, byId, cast, projects, store, used, load } = ctx, no = (reason) => ({ mission: null, reason });
+  if (!cast.person(raw?.who) || !raw.title || !raw.why) return no('shape');
+  const kind = KINDS.includes(raw.deliverable?.kind ?? raw.deliverable) ? raw.deliverable?.kind ?? raw.deliverable : null;
+  if (!kind) return no('kind');
   const q = squash(raw.quote);
   if (q.length < 4) return no('quote');
   let ask = byId.get(raw.quoteFrom), quote = ask && findQuote(ask.text, q);
-  if (!quote) { // the right words under the wrong id
-    const other = q.length >= 12 && asks.find((a) => findQuote(a.text, q));
-    if (other) { ask = other; quote = findQuote(other.text, q); }
-  }
-  if (!quote && ask) { // near miss: use what they really typed, if it is plainly the same sentence
-    const w = words(q), real = new Set(words(ask.text));
-    if (w.length >= 3 && w.filter((x) => real.has(x)).length / w.length >= 0.8) quote = trimTo(ask.text, 160);
-  }
+  if (!quote) { const other = q.length >= 12 && asks.find((a) => findQuote(a.text, q)); if (other) { ask = other; quote = findQuote(other.text, q); } } // the right words under the wrong id
   if (!quote) return no('quote');
   if (quote.length > 160) quote = trimTo(quote, 160);
-
-  // Everything cited must exist, and the near-identical asks the code found count as well.
-  const cited = new Map([[ask.id, ask]]);
-  for (const e of Array.isArray(raw.evidence) ? raw.evidence : []) { const a = byId.get(typeof e === 'string' ? e : e?.from ?? e?.id); if (a) cited.set(a.id, a); }
-  for (const a of ask.group?.asks ?? []) if (cited.size < 12) cited.set(a.id, a);
-  const list = distinct([...cited.values()]), chats = new Set(list.map((a) => a.sessionId)).size;
-  // Printed beside the quote, so it counts chats where that same thing was typed, and nothing else that was cited.
-  const qw = new Set(words(quote)), alike = (a) => a.group === ask.group || (qw.size > 2 && words(a.text).filter((x) => qw.has(x)).length >= qw.size * 0.5);
-  const times = Math.max(chatsOf(ask.group?.asks ?? [ask]), chatsOf(list.filter(alike)));
-
-  // A count that the evidence does not carry is taken out of the sentence.
-  const NAMES = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
-  const counted = (s, max) => speech(s, max).replace(COUNT, (m, n, unit) => {
-    const real = unit.toLowerCase() === 'times' ? Math.max(times, list.length) : times > 1 ? times : chats;
-    if ([real, times, chats].some((x) => x > 1 && (Number(n) === x || NAMES[x] === n.toLowerCase()))) return m;
-    return unit.toLowerCase() === 'times' ? (real > 1 ? `${real} times` : 'once') : real > 1 ? `${real} ${unit}` : `one ${unit.slice(0, -1)}`;
-  });
-  // How long things took: between the first and the last cited line of one chat, and the sittings those lines were in.
-  const mine = asks.filter((a) => a.sessionId === ask.sessionId), inChat = list.filter((a) => a.sessionId === ask.sessionId), gap = (a, b) => new Date(b.t) - new Date(a.t);
-  const sat = sittings(new Map([[0, mine]])).filter((x) => x.asks.some((a) => cited.has(a.id))).map((x) => x.ms);
-  const real = [inChat.length > 1 ? gap(inChat[0], inChat.at(-1)) : 0, ...sat, ...list.slice(1).map((a, i) => gap(list[i], a))].filter((x) => x > 6e4 && x < 864e5);
-  const lasted = (s) => fixLengths(s, real, `${raw.title} ${raw.did}`);
-  const id = newId('f');
-  const o = raw.offer ?? {};
-  const format = person.makes.includes(o.format) ? o.format : FORMATS.includes(o.format) ? cast.format(o.format).owner === person.id ? o.format : person.makes[0] : person.makes[0];
-  const project = projects.find((p) => p.name === o.project) ?? projects.find((p) => p.name === ask.project) ?? { name: ask.project, path: null };
-  // The folder of the line they are shown, when the material is said to be in that project.
-  if (project.name === ask.project && ask.path) Object.assign(project, { path: ask.path, git: ask.git });
-  const finding = {
-    id, who: person.id, title: lasted(speech(raw.title, 80)), did: lasted(counted(raw.did, 260)), quote, when: ask.t, project: ask.project, times,
-    should: speech(raw.should, 280), why: counted(raw.why, 240),
-    evidence: list.map((a) => ({ quote: a === ask ? quote : trimTo(a.text, 160), when: a.t, project: a.project, engine: a.engine, sessionId: a.sessionId })),
-    offer: { id: newId('o'), who: person.id, format, title: speech(o.title || raw.title, 80), brief: squash(o.brief || raw.should).slice(0, 2400), line: speech(o.line || raw.should, 200), project: project.name, projectPath: project.path, git: !!project.git, findingId: id },
-  };
-  if (store.isWrong(finding)) return no('wrong before');
-  if (store.wasTold(finding)) return no('told before');
   if (used.has(quote) || used.has(ask.id)) return no('same line twice');
-  used.add(quote).add(ask.id);
-  return { finding };
+
+  const cited = new Map([[ask.id, ask]]);
+  for (const e of Array.isArray(raw.evidence) ? raw.evidence : []) { const a = byId.get(typeof e === 'string' ? e : e?.id); if (a) cited.set(a.id, a); }
+  for (const a of ask.group?.asks ?? []) if (cited.size < 12) cited.set(a.id, a);
+  const list = distinct([...cited.values()]);
+  // The number beside the quote: chats where those same words were typed, and nothing else that was cited.
+  const qw = new Set(words(quote)), alike = (a) => a.group === ask.group || (qw.size > 2 && words(a.text).filter((x) => qw.has(x)).length >= qw.size * 0.5);
+  const chats = Math.max(chatsOf(ask.group?.asks ?? [ask]), chatsOf(list.filter(alike)));
+
+  const title = speech(raw.title, 120), why = speech(raw.why, 200), brief = squash(raw.brief ?? '').slice(0, 2400); // capped after the check, which may shorten them
+  if (store.isKilled({ title, quote })) return no('killed before');
+  const named = projects.find((p) => p.name === raw.project) ?? projects.find((p) => p.name === ask.project) ?? { name: ask.project, path: ask.path };
+  const project = await onDisk(named);
+  if (kind === 'code' && !project.git) return no('code needs a repo');
+
+  // Who does it: the one the model chose if they make this and are free, else whoever makes it and cares most about it.
+  const topic = new Set(words(`${title} ${why} ${brief}`).map(stem));
+  const fit = (p) => p.focus.flatMap((f) => words(f)).map(stem).filter((w) => topic.has(w)).length;
+  const free = (p) => p.makes.includes(kind) && (load.get(p.id) ?? 0) < 2;
+  const chosen = cast.person(raw.who), who = free(chosen) ? chosen : cast.people.filter(free).sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0) || fit(b) - fit(a))[0];
+  if (!who) return no('nobody free');
+
+  const hex = crypto.randomBytes(5).toString('hex'), asked = squash(String(raw.file ?? '').replace(/\.[a-z0-9]+$/i, ''));
+  const file = kind === 'code' || !/[a-z0-9]/i.test(asked) ? null : `${slugOf(asked, 50)}${EXT[kind]}`; // else named after the title
+  const m = settle({
+    id: `k${hex}`, workId: null, who: who.id, said: { title, why }, fileFrom: !!file,
+    quote: { text: quote, t: ask.t, project: ask.project, chats, session: ask.file ? sessionOf(ask) : null, turn: ask.file ? ask.nth : null },
+    deliverable: { kind, file }, project, brief,
+    evidence: list.map((a) => ({ quote: a === ask ? quote : trimTo(a.text, 160), when: a.t, sessionId: a.sessionId })),
+  }, ctx);
+  used.add(quote).add(ask.id); load.set(who.id, (load.get(who.id) ?? 0) + 1);
+  return { mission: m };
 }
 
-export const checkChatter = (raw, cast) => {
-  const lines = (Array.isArray(raw?.lines) ? raw.lines : []).map((l) => ({ who: l?.who, text: speech(l?.text, 90) })).filter((l) => (l.who === raw.a || l.who === raw.b) && l.text).slice(0, 5);
-  return cast.person(raw?.a) && cast.person(raw?.b) && raw.a !== raw.b && lines.length > 1 ? { a: raw.a, b: raw.b, lines } : null;
-};
-
-/** Everything the logs hold about what a finding says: the cited lines, what was typed round them, what the AI had just said, how long it took. */
-export async function recordsOf(f, { asks, facts = [], days }) {
-  const key = new Set(f.evidence.map((e) => `${e.when}|${e.sessionId}`)), isCited = (a) => key.has(`${a.t}|${a.sessionId}`), chats = [...new Set(f.evidence.map((e) => e.sessionId))];
-  const lists = chats.map((id) => asks.filter((a) => a.sessionId === id)), near = lists.flatMap((l) => l.filter((a, i) => [-2, -1, 0, 1, 2].some((d) => l[i + d] && isCited(l[i + d]))));
-  const cited = near.filter(isCited), turns = await aiTurns(cited.map((a) => ({ id: a.id, t: a.t, file: a.file, engine: a.engine, quote: f.evidence.find((e) => e.when === a.t && e.sessionId === a.sessionId).quote })));
+/**
+ * Everything the logs hold round what a mission rests on: the cited lines and what was typed round them, every later line of
+ * those chats, what the AI said before each cited line, how its answer began and ended, and the last thing it said in the chat.
+ * The outcome of an ask is often at the end of the turn or further down the chat, so the check needs all of it.
+ */
+export async function recordsOf(m, { asks, narrow = false }) {
+  const when = m.quote?.t ?? m.when, key = new Set(m.evidence.map((e) => `${e.when}|${e.sessionId}`)), isCited = (a) => key.has(`${a.t}|${a.sessionId}`), chats = [...new Set(m.evidence.map((e) => e.sessionId))];
+  const lists = chats.map((id) => asks.filter((a) => a.sessionId === id));
+  // The check: every line from just before the first cited one to the end, whole (a withdrawal can be anywhere further down,
+  // at the end of a long message too). The plan (`narrow`): only the cited lines and the two either side of each.
+  const near = lists.flatMap((l) => { const first = l.findIndex(isCited); return first < 0 ? [] : narrow ? l.filter((a, i) => l.slice(Math.max(0, i - 2), i + 3).some(isCited)) : l.slice(Math.max(0, first - 2)); });
+  const said = (a) => (narrow ? trimTo(a.text, tag.has(a.id) ? 700 : 300) : squash(a.text));
+  const cited = near.filter(isCited), nextOf = (a) => { const l = lists.find((x) => x.includes(a)); return l?.[l.indexOf(a) + 1]?.t ?? null; };
+  const turns = await aiTurns(cited.map((a) => ({ id: a.id, t: a.t, until: nextOf(a), file: a.file, engine: a.engine, quote: m.evidence.find((e) => e.when === a.t && e.sessionId === a.sessionId).quote })));
   const no = new Map(chats.map((id, i) => [id, i + 1])), tag = new Map(cited.sort((a, b) => (a.t < b.t ? -1 : 1)).map((a, i) => [a.id, `c${i + 1}`]));
   const lasted = lists.flatMap((l, i) => sittings(new Map([[0, l]])).filter((x) => x.ms > 3e5 && x.asks.some(isCited)).map((x) => `Counted: chat ${i + 1}, ${dayOf(x.asks[0].t)}, ${dayTime(x.asks[0].t).slice(11)} to ${dayTime(x.asks.at(-1).t).slice(11)}: ${spoken(x.ms)}, ${x.asks.length} messages.`));
-  const line = (a) => `${tag.has(a.id) && turns.get(a.id)?.said ? `(the AI had just said: "${turns.get(a.id).said}")\n` : ''}${tag.has(a.id) ? `[${tag.get(a.id)}] ` : ''}${weekday(a.t)} ${dayTime(a.t)} \u00b7 ${a.project} \u00b7 chat ${no.get(a.sessionId)}, message ${a.nth} of ${a.of} \u00b7 "${trimTo(a.text, 700)}"${a.pasted ? ` \u00b7 pasted with it, not their words: "${trimTo(a.pasted, 200)}"` : ''}`;
-  const all = [...facts.map((x) => `Counted: ${x.text}`), ...lasted, ...near.sort((a, b) => (a.t < b.t ? -1 : 1)).slice(0, 50).map(line)];
-  return { text: all.join('\n'), tag, echo: cited.some((a) => turns.get(a.id)?.echo && a.t === f.when), days };
+  const line = (a) => { const t = tag.has(a.id) && turns.get(a.id); return `${t?.said ? `(the AI had just said: "${t.said}")\n` : ''}${tag.has(a.id) ? `[${tag.get(a.id)}] ` : ''}${weekday(a.t)} ${dayTime(a.t)} · ${a.project} · chat ${no.get(a.sessionId)}, message ${a.nth} of ${a.of} · "${said(a)}"${a.cut ? " [the message goes on; the rest was not kept]" : ""}${a.pasted ? ` · pasted with it, not their words: "${trimTo(a.pasted, 200)}"` : ''}${t?.next ? `\n(the AI answered: "${t.next}")` : ''}${t?.end ? `\n(the AI ended that answer with: "${t.end}")` : ''}`; };
+  const finals = chats.map((id) => { const t = cited.filter((a) => a.sessionId === id).map((a) => turns.get(a.id)).find((x) => x?.final); return t ? `(the last thing the AI said in chat ${no.get(id)}: "${t.final}")` : null; }).filter(Boolean);
+  const text = [...lasted, ...near.sort((a, b) => (a.t < b.t ? -1 : 1)).map(line), ...(narrow ? [] : finals)].join('\n'), tooLong = text.length > RECORD_BUDGET; // a message kept only in part says so in its line, and the check counts it as unknown (check.md)
+  return { text: tooLong ? text.slice(0, RECORD_BUDGET) : text, tooLong, tag, echo: cited.some((a) => turns.get(a.id)?.echo && a.t === when) };
 }
 
-/** Before anyone says it: is every claim round the quote carried by the chat? Corrects the words, or drops it. */
-export async function factCheck(f, { engine, cwd, cast, asks, facts, days, signal }) {
-  const rec = await recordsOf(f, { asks, facts });
+/** Before it goes on the board: is it still to do, and does the record carry every word of the reason? Corrects, or drops it. */
+export async function factCheck(m, { engine, cwd, cast, asks, days, now = null, signal }) {
+  const rec = await recordsOf(m, { asks });
   if (rec.echo) return null; // the AI's own sentence, pasted back
-  const { system, prompt } = fill(cast.prompt('check'), { days, records: rec.text, finding: JSON.stringify({ title: f.title, did: f.did, quote: f.quote, should: f.should, why: f.why, offer: { title: f.offer.title, line: f.offer.line, brief: f.offer.brief } }) });
+  if (rec.tooLong) return { tooLong: true }; // part of a chat is no check: a later line that takes it back could be in the part not read
+  const { system, prompt } = fill(cast.prompt('check'), { days, today: now ? dayOf(now) : 'not known', records: rec.text, mission: JSON.stringify({ title: m.said.title, why: m.said.why, quote: m.quote.text, kind: m.deliverable.kind, brief: m.brief }) });
   let r = null;
-  try { await run({ id: engine, job: 'talk', system, prompt, cwd, onText: jsonStream((o) => { r ??= o; }), signal, timeoutMs: 25000 }); } catch (e) { if (signal?.aborted) throw e; }
-  if (!r) return f; // no answer in time: the quote, date and project were checked by code
+  try { await run({ id: engine, job: 'talk', system, prompt, cwd, onText: jsonStream((o) => { r ??= o; }), signal, timeoutMs: 45000 }); } catch (e) { if (signal?.aborted) throw e; }
+  if (!r) return null; // unchecked is not on the board: whether it is still to do is the one thing code cannot see
   if (r.ok === false) return null;
-  const drop = new Set((Array.isArray(r.drop) ? r.drop : []).flatMap((c) => [...rec.tag].filter(([, t]) => t === c).map(([id]) => id)).map((id) => { const a = asks.find((x) => x.id === id); return `${a.t}|${a.sessionId}`; }));
-  const evidence = f.evidence.filter((e) => !drop.has(`${e.when}|${e.sessionId}`));
-  return evidence.some((e) => e.when === f.when) ? revise({ ...f, evidence }, r) : null;
-}
-/** Puts the changed sentences in. What was not sent back stays. */
-export function revise(f, r) {
-  const put = (o, k, max, t = r) => (typeof t?.[k] === 'string' && t[k].trim() ? speech(t[k], max) : o[k]), words = `${put(f, 'title', 80)} ${put(f, 'did', 260)}`;
-  const fix = (s) => (RANGE.test(words) ? fixLengths(s, [], words) : s), brief = typeof r.offer?.brief === 'string' && r.offer.brief.length > 80 ? squash(r.offer.brief).slice(0, 2400) : f.offer.brief;
-  return { ...f, title: fix(put(f, 'title', 80)), did: fix(put(f, 'did', 260)), should: put(f, 'should', 280), why: put(f, 'why', 240), offer: { ...f.offer, title: put(f.offer, 'title', 80, r.offer ?? {}), line: put(f.offer, 'line', 200, r.offer ?? {}), brief } };
+  const put = (k) => (typeof r[k] === 'string' && r[k].trim() ? speech(r[k], 200) : m.said[k]);
+  return { ...m, said: { title: put('title'), why: put('why') }, brief: typeof r.brief === 'string' && r.brief.length > 80 ? squash(r.brief).slice(0, 2400) : m.brief };
 }
 
-export async function reflect({ engine, cwd, cast, store, asks, now, days, facts, projects, firstName, signal, onFinding, onChatter, onDomain }) {
-  const byId = new Map(asks.map((a) => [a.id, a])), sessions = new Map();
-  const sessionNo = (id) => { if (!sessions.has(id)) sessions.set(id, sessions.size + 1); return sessions.get(id); };
-  const line = (a) => askLineWithId(a, sessionNo), byTime = (l) => [...l].sort((a, b) => (a.t < b.t ? -1 : 1)).map(line).join('\n');
-  let memories;
-  if (asks.length <= ALL) memories = byTime(asks); // a small month fits: no choosing, no grouping
+/** The lines the model reads: all of a small month; the strongest per person and the last five days of a big one. The AI's turns round the ones that matter. */
+async function memoriesFor(asks, { cast, now }) {
+  const sessions = new Map(), sessionNo = (id) => { if (!sessions.has(id)) sessions.set(id, sessions.size + 1); return sessions.get(id); };
+  let chosen, groups = null;
+  if (asks.length <= ALL) chosen = asks;
   else {
-    // The strongest per person, each with the ask before and after it, and the last days, because that is where stories end.
     const inSession = new Map(); for (const a of asks) inSession.set(a.sessionId, [...(inSession.get(a.sessionId) ?? []), a]);
-    const shown = new Set(), group = (title, list) => { const l = list.filter((a) => !shown.has(a.id)); l.forEach((a) => shown.add(a.id)); return `## ${title}\n${byTime(l)}`; };
-    memories = cast.people.map((p) => group(`for ${p.id}`, [...new Set(retrieve(asks, { focus: p.focus, now, limit: PER_PERSON }).flatMap((m) => { const l = inSession.get(m.sessionId), i = m.nth - 1; return [l[i - 1], l[i], l[i + 1]].filter(Boolean); }))])).join('\n\n');
-    const late = asks.filter((a) => new Date(now) - new Date(a.t) < 5 * 864e5 && a.text.length > 12).sort((a, b) => b.importance - a.importance).slice(0, 90);
-    memories += `\n\n${group('the last five days', late)}`;
+    const shown = new Set(), take = (list) => list.filter((a) => a && !shown.has(a.id) && shown.add(a.id));
+    groups = cast.people.map((p) => [`for ${p.id}`, take(retrieve(asks, { focus: p.focus, now, limit: PER_PERSON }).flatMap((m) => { const l = inSession.get(m.sessionId), i = m.nth - 1; return [l[i - 1], asks.find((a) => a.id === m.id), l[i + 1], l[i + 2]]; }))]);
+    groups.push(['the last five days', take(asks.filter((a) => new Date(now) - new Date(a.t) < 5 * 864e5 && a.text.length > 12).sort((a, b) => b.importance - a.importance).slice(0, 90))]);
+    chosen = groups.flatMap(([, l]) => l);
   }
-  const game = store.data.memories.filter((m) => ['kept', 'rule', 'bigger', 'told'].includes(m.kind)).slice(-12);
-  if (game.length) memories += `\n\n## what happened in this studio before (not typed to an AI, never to be quoted)\n${game.map((m) => m.text).join('\n')}`;
-  const text = cast.prompt('read'); let n;
-  const most = asks.length < 30 ? Math.max(1, Math.min(6, sessions.size || new Set(asks.map((a) => a.sessionId)).size)) : 6; // little typed: few things to say
-  const { system, prompt } = fill(text, {
-    firstName: firstName ?? 'the player', days, today: dayOf(now),
-    people: cast.people.map((p) => `${p.id} \u00b7 ${p.name} \u00b7 ${p.role} \u00b7 makes ${p.makes.join(', ')}`).join('\n'),
-    projects: projects.slice(0, 20).map((p) => `${p.name} \u00b7 ${p.sessions} sessions \u00b7 ${p.asks} asks \u00b7 folder can be read: ${p.path ? 'yes' : 'no'}${p.git && (n = fileNames(p.path)).length ? ` \u00b7 text files in it: ${n.join(', ')}` : ''}`).join('\n'),
-    facts: facts.map((f) => f.text).join('\n'),
-    wrong: store.data.wrong.map((w) => `${w.title}${w.text ? ` (they said: ${w.text})` : ''}`).join('\n') || 'none',
-    told: store.data.told.map((w) => `${w.at.slice(0, 10)}: ${w.title} ("${w.quote}")`).join('\n') || 'nothing yet',
-    memories,
-  }, { after: text.includes('"kind":"finding"') ? 'Every finding line carries its complete "offer" object: format, title, line, the 90 to 160 word brief, project. A finding without one cannot be used.' : SHAPE });
+  // What the AI said round the lines that matter most: the last line of a chat, corrections, repeats, the long ones.
+  const last = new Set(), seen = new Map(); for (const a of chosen) seen.set(a.sessionId, a); for (const a of seen.values()) last.add(a.id);
+  const worth = [...chosen].sort((a, b) => (last.has(b.id) - last.has(a.id)) || b.importance - a.importance).slice(0, TURNS);
+  const turns = await aiTurns(worth.map((a) => ({ id: a.id, t: a.t, file: a.file, engine: a.engine })));
+  const line = (a) => { const t = turns.get(a.id), q = (s) => `"${trimTo(s, 300)}"`; return `${askLineWithId(a, sessionNo)}${t?.said || t?.next ? `\n    ${t.said ? `AI before: ${q(t.said)}` : ''}${t.said && t.next ? '   ' : ''}${t.next ? `AI after: ${q(t.next)}` : ''}` : ''}`; };
+  const byTime = (l) => [...l].sort((a, b) => (a.t < b.t ? -1 : 1)).map(line).join('\n');
+  return groups ? groups.map(([title, l]) => `## ${title}\n${byTime(l)}`).join('\n\n') : byTime(chosen);
+}
 
-  const out = { findings: [], chatter: [], domain: '', dropped: {} }, used = new Set();
-  const ctx = { asks, byId, cast, projects, store, used };
-  let said = Promise.resolve(); // checked side by side, said in order
-  const bare = []; // findings that came without an offer wait for one more short call
+/**
+ * -> { missions, domain, dropped: {reason: n}, left: [{who, title, reason}] }. onMission(m) is called for each that passes, in order.
+ * workRoot: where jobs without a folder keep their files (for `lands`).
+ */
+export async function readMissions({ engine, cwd, cast, store, asks, now, days, projects, firstName, workRoot, signal, onBoard = [], onMission = () => {} }) {
+  const byId = new Map(asks.map((a) => [a.id, a])), memories = await memoriesFor(asks, { cast, now });
+  if (signal?.aborted) throw Object.assign(new Error('Stopped.'), { code: 'stopped' });
+  const shown = await projectsOnDisk(projects);
+  const { system, prompt } = fill(cast.prompt('read'), {
+    firstName: firstName ?? 'the player', days, today: dayOf(now),
+    people: cast.people.map((p) => `${p.id} · ${p.name} · ${p.role} · makes ${p.makes.join(', ')} · cares about: ${p.focus.slice(0, 14).join(', ')}`).join('\n'),
+    projects: projectLines(shown),
+    killed: store.data.killed.map((k) => `${k.title} ("${k.quote}")`).join('\n') || 'none',
+    done: store.data.started.map((k) => `${k.title} ("${k.quote}")`).join('\n') || 'none',
+    memories,
+  });
+
+  const out = { missions: [], domain: '', dropped: {}, left: [] }, ctx = { asks, byId, cast, projects: shown, store, used: new Set(onBoard.map((m) => m.quote.text)), load: new Map(), engine, workRoot };
+  let said = Promise.resolve(); // checked side by side, put on the board in order
+  const drop = (reason, raw) => { out.dropped[reason] = (out.dropped[reason] ?? 0) + 1; if (raw?.title && reason !== 'more than five') out.left.push({ who: raw.who, title: speech(raw.title, 120), reason }); };
   const take = (raw) => {
-    const kind = raw.kind ?? raw.type ?? (raw.quote ? 'finding' : raw.lines ? 'chatter' : raw.domain ? 'domain' : null);
-    if (kind === 'finding') {
-      if (!raw.offer?.brief && raw.who) { bare.push(raw); return; }
-      const { finding, reason } = checkFinding(raw, ctx);
-      if (!finding) { out.dropped[reason] = (out.dropped[reason] ?? 0) + 1; return; }
-      const checked = factCheck(finding, { engine, cwd, cast, asks, facts, days, signal });
-      checked.catch(() => {});
-      said = said.then(async () => { const f = await checked; if (!f) { out.dropped.check = (out.dropped.check ?? 0) + 1; return; } if (out.findings.length >= most) return; out.findings.push(f); store.addOffer(f.offer); onFinding(f); });
-      said.catch(() => {});
-    } else if (kind === 'chatter') { const c = checkChatter(raw, cast); if (c) { out.chatter.push(c); onChatter(c); } } else if (kind === 'domain') { out.domain = speech(raw.domain, 60); onDomain?.(out.domain); }
+    if (raw.kind === 'domain' || (raw.domain && !raw.who)) { out.domain = speech(raw.domain, 60); return; }
+    if (!raw.who) return;
+    const checked = checkMission(raw, ctx).then(async ({ mission, reason }) => { if (!mission) return { m: null, reason }; const m = await factCheck(mission, { engine, cwd, cast, asks, days, now, signal }); if (m?.tooLong) return { m: null, reason: 'chat too long to check' }; return { m: m && settle(m, ctx), reason: 'check' }; });
+    checked.catch(() => {});
+    said = said.then(async () => {
+      const { m, reason } = await checked.catch((e) => ({ m: null, reason: e.message })); if (!m) return drop(reason, raw);
+      if (out.missions.length >= MOST) return drop('more than five', raw);
+      // The last place on the board waits for a film, a world or a game, if four cards of words, rows, pages and code came first.
+      const big = BIG.has(m.deliverable.kind), last = out.missions.length === MOST - 1 && !out.missions.some((x) => BIG.has(x.deliverable.kind));
+      if (last && !big) { if (spare) drop('more than five', raw); else spare = m; return; }
+      if (big && spare) { drop('more than five', spare); spare = null; }
+      out.missions.push(m); onMission(m);
+    });
   };
-  const feed = jsonStream(take);
-  await run({ id: engine, job: 'read', system, prompt, cwd, onText: feed, signal, timeoutMs: 240000 });
-  if (bare.length) {
-    const left = bare.splice(0), got = new Set();
-    const again = `${prompt}\n\nThese findings are written but have no offer. Return each one again, unchanged, one JSON object per line, now with its "offer":\n${left.map((r) => JSON.stringify(r)).join('\n')}`;
-    await run({ id: engine, job: 'read', system, prompt: again, cwd, onText: jsonStream((raw) => { if (raw.who && raw.offer?.brief) { got.add(raw.who); take({ kind: 'finding', ...raw }); } }), signal, timeoutMs: 120000 });
-    out.dropped.offer = left.filter((r) => !got.has(r.who)).length || undefined;
-  }
+  let spare = null;
+  await run({ id: engine, job: 'read', system, prompt, cwd, onText: jsonStream(take), signal, timeoutMs: 240000 });
   await said;
+  if (spare) { out.missions.push(spare); onMission(spare); }
   return out;
 }

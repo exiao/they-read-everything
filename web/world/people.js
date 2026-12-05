@@ -1,5 +1,5 @@
 // The seven people, drawn in code. Each gets one atlas: columns are frames, rows are directions.
-import { P, mk, R, E, L, PG, M, outline, mix } from './art.js';
+import { P, mk, R, E, L, PG, outline, mix } from './art.js';
 
 export const CW = 36, CH = 48, FX = 18, FY = 44; // cell size, and where the feet touch the floor
 export const D = 0, U = 1, RT = 2, LT = 3; // atlas rows

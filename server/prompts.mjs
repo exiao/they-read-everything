@@ -1,10 +1,10 @@
 // Fills the {{variables}} in prompts/*.md and turns memories into the lines those prompts describe.
 import { OWN_MARK, trimTo } from './text.mjs';
-import { chatsOf } from './facts.mjs';
+import { chatsOf } from './asks.mjs';
 
 const split = (text) => { const i = text.indexOf('===USER==='); return i < 0 ? [text, null] : [text.slice(0, i), text.slice(i + 10)]; };
 // Log text cannot close the tag it sits in.
-const inert = (s) => String(s ?? '').replace(/<(\/?)(memories|their_words|job|conversation|facts|rules_you_learned|said_to_be_wrong|told_before|records|finding|correction|about_them|room|team|projects|material)\b/gi, '< $1$2').replace(/===USER===/g, '');
+const inert = (s) => String(s ?? '').replace(/<(\/?)(memories|their_words|job|conversation|facts|rules_you_learned|said_to_be_wrong|told_before|records|finding|correction|about_them|room|team|projects|material|mission|missions|killed|done|records|rules_you_learned|project_folder|already_there|job|their_field|their_words)\b/gi, '< $1$2').replace(/===USER===/g, '');
 
 /** -> { system, prompt }. `around`: extra text for the system prompt, before and after the wrapper. Without a user part in the file, the variables are listed under tags. */
 export function fill(text, vars, { before = '', after = '' } = {}) {
@@ -29,4 +29,3 @@ export function askLineWithId(a, sessionNo) {
   const times = a.group ? chatsOf(a.group.asks) : 1;
   return `[${a.id}] ${weekday(a.t)} ${dayTime(a.t)} \u00b7 ${a.project} \u00b7 ${ENGINE[a.engine]} \u00b7 session s${sessionNo(a.sessionId)}, ask ${a.nth} of ${a.of}${times > 1 ? ` \u00b7 much the same in ${times} sessions` : ''} \u00b7 ${words(a)}`;
 }
-export const findingText = (f) => (f ? `${f.title}\nWhat they did: ${f.did}\nTheir words (${dayOf(f.when)}, ${f.project}): "${f.quote}"\nEverything it rests on: ${f.evidence.map((e) => `${dayOf(e.when)} "${trimTo(e.quote, 80)}"`).join(' | ')}\nWhat should have happened: ${f.should}\nWhy: ${f.why}` : 'none');

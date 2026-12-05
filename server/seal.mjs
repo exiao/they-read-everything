@@ -36,12 +36,17 @@ export const rules = (own = '') => `default-src 'none'; script-src ${own} 'unsaf
 /** What is in a made page that it may not have. Told to the maker, so that it does not lose a piece without knowing why. */
 export const forbidden = (html) => [...new Set([...html.matchAll(new RegExp(`<(${TAGS.join('|')})\\b|\\b(RTCPeerConnection|RTCDataChannel)\\b`, 'gi'))].map((m) => (m[1] ? `<${m[1].toLowerCase()}>` : m[2])))];
 
-/** A made page with the guard as its very first script. On the first line, so that line numbers in errors stay right. */
+/**
+ * A made page with the guard as its very first script: our doctype, `head` (the rules, where no header carries them) and
+ * the guard come before any byte of the page, so nothing in it runs first. No pattern decides where the page's own start
+ * ends: a browser ends a comment at "--!>" or "<!-->" too. Its own doctype after ours is ignored by the browser.
+ * On the first line, so that line numbers in errors stay right.
+ */
 export function seal(html, head = '') {
-  // Inside a script the words are only words: a tag written from a string has to pass the guard.
-  const body = String(html).split(/(<script\b[\s\S]*?<\/script\s*>)/i).map((x, i) => (i % 2 ? x : x.replace(STATIC, '<x-').replace(/http-equiv/gi, 'data-was'))).join('');
-  const m = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(body);
-  return m ? `${m[0]}${head}${GUARD}${body.slice(m[0].length)}` : `<!doctype html>${head}${GUARD}${body}`;
+  // Everywhere, scripts too: what looks like a script to a pattern (one inside a comment or an attribute) may not be one to
+  // the browser. The game refuses a page that has these words at all (forbidden), so in a page it hands over nothing changes.
+  const body = String(html).replace(STATIC, '<x-').replace(/http-equiv/gi, 'data-was');
+  return `<!doctype html>${head}${GUARD}${body}`;
 }
 
 const attr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');

@@ -2,7 +2,7 @@
 id: investor
 name: Omar
 role: Investor
-makes: labels, words
+makes: table, doc
 focus: roadmap, priority, prioritize, prioritise, strategy, revenue, pricing, price, market, customers, churn, metric, kpi, number, percent, board, goal, okr, decide, decision, option, idea, bet, cost, competitor, business, plan, quarter, should, opinion, honest, worth
 description: Omar, an investor. Use him to force a decision, sort a pile of ideas by what they rest on, find the number nobody measured, or write the argument against your own plan.
 ---

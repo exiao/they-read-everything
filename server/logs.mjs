@@ -27,10 +27,10 @@ export function projectFinder(home, sample = null) {
   const cache = new Map(), real = os.homedir();
   const tooWide = (p) => [home, real].some((h) => h === p || h.startsWith(p + path.sep)) || /^\/(?:private\/)?(?:tmp|var)\b|^\/$/.test(p) || /[/\\](?:Documents|Desktop|Downloads|Library|Projects|Code|code|src|repos|dev|work)$/.test(p);
   const find = (cwd) => {
-    if (sample) { // made-up folders that ship with the game
-      if (cwd === sample.home) return { name: 'home', path: null };
-      const dir = path.join(home, path.relative(sample.home, cwd));
-      return { name: path.basename(cwd), path: dir.startsWith(home + path.sep) && fs.existsSync(dir) ? dir : null, git: true };
+    if (sample) { // made-up folders, copied into the state folder when the game starts
+      const rel = path.relative(path.join(sample.home, 'work'), cwd).split(path.sep)[0];
+      const dir = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? path.join(sample.work, rel) : null;
+      return { name: cwd === sample.home ? 'home' : path.basename(cwd), path: dir && fs.existsSync(dir) ? dir : null, git: !!dir && fs.existsSync(path.join(dir, '.git')) };
     }
     let dir = cwd.replace(/[/\\]\.(?:claude|codex)[/\\]worktrees[/\\][^/\\]+.*$/, '');
     const moved = /[/\\]\.codex[/\\]worktrees[/\\][^/\\]+[/\\]([^/\\]+)/.exec(cwd);
@@ -47,12 +47,12 @@ export function projectFinder(home, sample = null) {
     let ok = false, git = false; try { ok = !hidden && !tooWide(dir) && fs.statSync(dir).isDirectory(); git = fs.existsSync(path.join(dir, '.git')); } catch { /* moved or deleted */ }
     return { name: name || 'somewhere', path: ok ? dir : null, git };
   };
-  return (cwd) => { if (!cwd) return { name: 'somewhere', path: null }; let r = cache.get(cwd); if (!r) cache.set(cwd, r = find(cwd)); return r; };
+  return (cwd) => { if (!cwd || typeof cwd !== 'string') return { name: 'somewhere', path: null }; let r = cache.get(cwd); if (!r) cache.set(cwd, r = find(cwd)); return r; };
 }
 
 /**
  * Reads everything in parallel, newest first, for 20 seconds at most.
- * `sample` {home, now}: the bundled month. Its dates are old, so "now" is its own.
+ * `sample` {home, now, work}: the bundled month; `work` is the copy of its folders in the state folder. Its dates are old, so "now" is its own.
  */
 export async function scanLogs({ home, days = 30, sample = null, skip = [], signal, onProgress = () => {}, capMs = CAP_MS, threads = Math.max(2, Math.min(8, os.cpus().length - 2)) }) {
   const started = Date.now(), cutoff = sample ? 0 : started - days * DAY;
@@ -75,7 +75,7 @@ export async function scanLogs({ home, days = 30, sample = null, skip = [], sign
     if (f.file.endsWith('history.jsonl')) {
       for (const id of new Set(mine.map((a) => a.sessionId))) { const l = mine.filter((a) => a.sessionId === id); sessions.push({ id, engine: f.engine, at: l[0].t, project: project(l[0].cwd).name, asks: l.length }); }
     } else if (mine.length || at) sessions.push({ id: r.sessionId, engine: f.engine, at, project: proj.name, asks: mine.length });
-    for (const a of mine) { const pr = project(a.cwd ?? r.cwd); asks.push({ t: a.t, engine: f.engine, project: pr.name, path: pr.path, git: !!pr.git, sessionId: a.sessionId ?? r.sessionId, file: f.file, text: a.text, ...(a.pasted && { pasted: a.pasted }) }); }
+    for (const a of mine) { const pr = project(a.cwd ?? r.cwd); asks.push({ t: a.t, engine: f.engine, project: pr.name, path: pr.path, git: !!pr.git, sessionId: a.sessionId ?? r.sessionId, file: f.file, text: a.text, ...(a.pasted && { pasted: a.pasted }), ...(a.cut && { cut: true }) }); }
   };
 
   await new Promise((resolve) => {
@@ -103,14 +103,19 @@ export async function scanLogs({ home, days = 30, sample = null, skip = [], sign
   return { asks, sessions, now, covered: { files: p.files, totalFiles: files.length, unread, ms: Date.now() - started, all: p.files === files.length && !unread } };
 }
 
-/** What the AI said just before these messages, read from the chat itself, for the few that somebody is about to quote. */
-export async function aiTurns(list) {
+/**
+ * What the AI said just before and just after these messages, read from the chat itself, and the last thing it said there.
+ * Eight files at a time, and whatever is not read within `capMs` is left out.
+ * list: [{ id, file, engine, t, until?, quote? }] -> Map(id -> { said, next, end, final, echo })
+ */
+export async function aiTurns(list, { capMs = 12000 } = {}) {
   const files = new Map(); for (const a of list) if (a.file) files.set(a.file, [...(files.get(a.file) ?? []), a]);
-  const out = new Map();
-  await Promise.all([...files].map(([file, l]) => new Promise((done) => {
-    const w = new Worker(new URL('./scan-worker.mjs', import.meta.url)), end = () => { clearTimeout(timer); w.terminate().then(done, done); }, timer = setTimeout(end, 8000);
+  const out = new Map(), todo = [...files], until = Date.now() + capMs;
+  const one = ([file, l]) => new Promise((done) => {
+    const w = new Worker(new URL('./scan-worker.mjs', import.meta.url)), end = () => { clearTimeout(timer); w.terminate().then(done, done); }, timer = setTimeout(end, Math.max(500, Math.min(8000, until - Date.now())));
     w.on('message', (r) => { r.turns.forEach((x, i) => out.set(l[i].id, x)); end(); }); w.on('error', end);
-    w.postMessage({ engine: l[0].engine, file, at: l.map((a) => ({ t: a.t, quote: a.quote ?? '' })) });
-  })));
+    w.postMessage({ engine: l[0].engine, file, at: l.map((a) => ({ t: a.t, until: a.until ?? null, quote: a.quote ?? '' })) });
+  });
+  await Promise.all(Array.from({ length: Math.min(8, todo.length) }, async () => { while (todo.length && Date.now() < until) await one(todo.shift()); }));
   return out;
 }
