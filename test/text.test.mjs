@@ -64,3 +64,9 @@ test('a quoted password goes whole, spaces and all', () => {
 test('a rule is redacted before it is put in speech form, so no quote or backtick it loses lets a password through', () => {
   for (const r of ['Keep it short; the password is `correct horse battery`', 'Use **password: "correct horse battery"**']) assert.doesNotMatch(speech(redact(r), 120), /horse|battery/, r);
 });
+
+test('a plan that falls back to the title never shows a secret in it', async () => {
+  const { planLine } = await import('../server/plan.mjs');
+  const out = planLine('', 'Rotate key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 today.');
+  assert.doesNotMatch(out, /ABCDEFGHIJKLMNOP/);
+});

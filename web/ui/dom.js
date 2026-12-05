@@ -29,8 +29,6 @@ export const cut = (s, n) => ((s = String(s || '')), s.length <= n ? s : s.slice
 const ICONS = {
   close: 'M6 6l12 12M18 6L6 18',
   go: 'M10 6l6 6-6 6',
-  keep: 'M5 12.5l4.5 4.5L19 7.5',
-  redo: 'M5 8h9a5 5 0 010 10H8M5 8l4-4M5 8l4 4',
 };
 export function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

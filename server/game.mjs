@@ -21,7 +21,7 @@ import { git } from './git.mjs';
 import { closeBrowser, CHECK } from './chrome.mjs';
 import { rules as madeRules, seal } from './seal.mjs';
 import { kitFiles, writeKit } from './kit.mjs';
-import { redact, speech, squash } from './text.mjs';
+import { redact, speech } from './text.mjs';
 import { fromHere, send, fileIn, sendFile, sse, readBody, readMade, openMade } from './web.mjs';
 
 export const TEAM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -89,7 +89,6 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   const firstName = sample ? meta.firstName ?? null : await realFirstName();
   const people = cast.people.map(({ id, name, role, makes }) => ({ id, name, role, makes }));
   let engines = [], asks = readJson(path.join(dir, 'asks.json'), []), read = readJson(path.join(dir, 'read.json'), null), scanning = null, madePort = 0;
-  const plans = new Map(); // mission id -> { plan, questions }: what they heard before Go
   const talks = new Map(); // who -> the last lines of the conversation with them, this session only
   weigh(asks);
   const today = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA');
@@ -125,13 +124,13 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
       asks = r.asks;
       writeJson(path.join(dir, 'asks.json'), asks.map(({ id, t, engine, project, path: p, git: g, sessionId, file, text, pasted, cut }) => ({ id, t, engine, project, path: p, git: g, sessionId, file, text, pasted, cut })));
       Object.assign(counts, { files: r.covered.files, totalFiles: r.covered.totalFiles, unread: r.covered.unread, all: r.covered.all, scanMs: r.covered.ms });
-      // Work already started stays on the board until it is kept or killed, also through a new reading.
-      const open = new Set(works.list().filter((w) => !w.kept).map((w) => w.id)), carried = board(read).filter((m) => open.has(m.workId));
+      // Work already started stays on the board until it is stopped, also through a new reading.
+      const open = new Set(works.list().map((w) => w.id)), carried = board(read).filter((m) => open.has(m.workId));
       const result = { at: new Date().toISOString(), now: r.now, days, skip, engines: engines.map(({ id, label, sessions, share }) => ({ id, label, sessions, share })), engine: null, counts, projects, missions: [...carried], domain: '' };
       carried.forEach((m) => emit('mission', publicMission(m)));
       // A card started while this reading ran is on the old board only: it comes along whenever this one is put up.
       const publish = () => {
-        const open = new Set(works.list().filter((w) => !w.kept).map((w) => w.id)), have = new Set(result.missions.map((m) => m.id));
+        const open = new Set(works.list().map((w) => w.id)), have = new Set(result.missions.map((m) => m.id));
         if (read !== result) for (const m of board(read)) if (m.workId && open.has(m.workId) && !have.has(m.id)) { result.missions.push(m); emit('mission', publicMission(m)); }
         read = result;
       };
@@ -171,31 +170,15 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     s.subs.add(on); res.on('close', () => s.subs.delete(on));
   }
 
-  /** Kick off: the plan in one sentence and at most one question. Fast: the quick model. */
-  async function planRoute(req, res, m) {
-    if (!engines.length) await look();
-    const engine = engineNow(), out = sse(req, res), ctl = new AbortController();
-    res.on('close', () => ctl.abort());
-    try {
-      const p = await makePlan({ engine, cwd: scratch, cast, store, asks, mission: m, made: works.teamSoFar(), now: now(), firstName, signal: ctl.signal, onDelta: (text) => out.event('delta', { text }) });
-      plans.set(m.id, p);
-      out.event('questions', p.questions);
-      out.event('done', { plan: p.plan });
-    } catch (e) { out.event('error', e instanceof EngineError ? e.toJSON() : { code: 'failed', message: e.message, engine }); }
-    out.end();
-  }
-  /** Go: the answers go into the brief; the job starts in the project. */
-  async function goRoute(m, b) {
+  /** Go: the plan in one sentence (the quick model), said as the first line of the work; then the job, in the project. */
+  async function goRoute(m) {
     if (m.workId) throw fail(409, 'That one is already started.');
     if (!engines.length) await look();
-    const p = plans.get(m.id); if (!p) throw fail(409, 'Hear the plan first.');
-    const engine = engineNow(), given = b.answers && typeof b.answers === 'object' ? b.answers : {};
-    // Only answers to the questions that were asked, as their own words: one of the options, or a few typed words.
-    const answers = Object.fromEntries(p.questions.filter((q) => typeof given[q.id] === 'string' && squash(given[q.id])).map((q) => [q.text, speech(redact(given[q.id]), 200)]));
+    const engine = engineNow();
     m.lands = landsFor(m, { engine, workRoot });
-    const w = works.create(m, { plan: p.plan, answers });
+    const w = works.create(m, { planner: (signal) => makePlan({ engine, cwd: scratch, cast, store, asks, mission: m, made: works.teamSoFar(), now: now(), firstName, signal }) });
     m.workId = w.id; saveRead(); store.addStarted(m);
-    store.remember(m.who, 'started', `They kicked off "${m.title}".`, 5);
+    store.remember(m.who, 'started', `They pressed Go on "${m.title}".`, 5);
     return { workId: w.id };
   }
   function eventsRoute(req, res, id) {
@@ -230,7 +213,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     if (!engines.length) await look();
     const engine = ['claude', 'codex', 'gemini'].includes(b.engine) ? b.engine : engineNow();
     // Said again only when something happened since.
-    const sig = JSON.stringify([works.list().map((w) => [w.id, w.kept, w.version, w.state]), store.data.killed.length, Object.values(store.data.rules).flat().length]);
+    const sig = JSON.stringify([works.list().map((w) => [w.id, w.version, w.state]), store.data.killed.length, Object.values(store.data.rules).flat().length]);
     if (store.data.ending?.sig !== sig) store.data.ending = { sig, lines: await learned({ engine, cwd: scratch, cast, store, works: works.list(), missions: read?.missions ?? [], now: now(), firstName }) };
     store.save();
     const kit = { home, engine, cast, store, sample };
@@ -258,13 +241,12 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
       }
       case 'GET scan': return scanRoute(req, res, url);
       case 'POST talk': return talkRoute(req, res, b);
-      case 'POST mission/plan': return planRoute(req, res, mission(id));
-      case 'POST mission/go': return send(res, 200, await goRoute(mission(id), b));
-      case 'POST mission/kill': {
+      case 'POST mission/go': return send(res, 200, await goRoute(mission(id)));
+      case 'POST mission/stop': { // off the board for good; nothing the game made is deleted, and `left` says where it is (works.stop)
         const m = mission(id);
-        if (m.workId && works.list().some((w) => w.id === m.workId)) await works.kill(m.workId);
-        store.addKilled(m); store.remember(m.who, 'killed', `They killed "${m.title}" from the board.`, 6);
-        return send(res, 200, { ok: true });
+        const r = m.workId && works.list().some((w) => w.id === m.workId) ? await works.stop(m.workId) : { ok: true, left: [] };
+        store.addKilled(m); store.remember(m.who, 'stopped', `They stopped "${m.title}" from the board.`, 6);
+        return send(res, 200, r);
       }
       case 'GET sessions': { // the viewer: their own chats, read from the files on this computer when asked
         if (!id) return send(res, 200, { ...listSessions(read ? asks : [], url.searchParams.get('q') ?? ''), read: !!read });
@@ -273,16 +255,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
       }
       case 'GET work': return send(res, 200, works.list());
       case 'GET work/events': works.get(id); return eventsRoute(req, res, id);
-      case 'GET work/copy': { const f = works.copy(id); res.writeHead(200, { 'content-type': f.type, 'content-disposition': `attachment; filename="${f.name}"`, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }); return res.end(f.body); }
-      case 'POST work/keep': return send(res, 200, await works.keep(id));
-      case 'POST work/redo': { const w = await works.redo(id, typeof b.note === 'string' ? speech(redact(b.note), 600) : ''); return send(res, 200, { id: w.id, who: w.who, version: w.version }); }
-      case 'POST work/kill': {
-        const w = works.get(id), m = read?.missions?.find((x) => x.id === w.missionId);
-        const r = await works.kill(id);
-        if (m) { store.addKilled(m); }
-        return send(res, 200, r);
-      }
-      case 'POST work/stop': return send(res, 200, works.stop(id));
+      case 'POST work/comment': { const w = await works.redo(id, typeof b.note === 'string' ? speech(redact(b.note), 600) : ''); return send(res, 200, { id: w.id, who: w.who, version: w.version }); }
       case 'GET memory': {
         if (!cast.person(id)) throw fail(404, 'Nobody here has that name.');
         return send(res, 200, { rules: store.rules(id), memories: store.known(id).slice(-30).reverse().map((m) => ({ text: m.text, kind: m.kind, at: m.t })) });

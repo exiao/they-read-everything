@@ -42,14 +42,13 @@ const upTo = (s, n, more = '') => {
 
 /**
  * How a job meets the project:
- *   repo    on a branch of their git project (code, and the text kinds, which belong in a repo)
+ *   repo    code, on a new branch of their git project
  *   patch   code with Gemini, which cannot be held to one folder: a patch file
- *   folder  a folder that is not git: Keep copies the file in
- *   local   it stays with the team (no folder; or a world, film or game, which would need the 3D library or a video beside it in their repo)
+ *   folder  anything else with a project folder (git or not): made apart, then copied in under a free name when it is delivered
+ *   local   no folder: it stays with the team
  */
 export function placeOf({ kind, project: p }, engine) {
   if (kind === 'code') return engine === 'gemini' ? 'patch' : 'repo';
-  if (p?.git) return ['doc', 'table', 'page'].includes(kind) ? 'repo' : 'local';
   return p?.path ? 'folder' : 'local';
 }
 /** Where a mission ends up. Decided here, never by the model. */
@@ -57,7 +56,7 @@ export function landsFor(m, { engine, workRoot }) {
   const { project: p, deliverable: d } = m, local = (file) => tilde(path.join(workRoot, workIdOf(m), file));
   return {
     patch: () => local(`${m.slug}.patch`),
-    repo: () => `${d.file ? `${d.file} on ` : ''}branch team/${m.slug} in ${tilde(p.path)}`,
+    repo: () => `branch team/${m.slug} in ${tilde(p.path)}`,
     folder: () => tilde(path.join(p.path, d.file)),
     local: () => local(d.file),
   }[placeOf({ kind: d.kind, project: p }, engine)]();

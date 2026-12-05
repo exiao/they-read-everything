@@ -1,4 +1,4 @@
-// Tries every way out of the seal that we know of, in the game's own frame, in the hidden check, in a saved copy and in the
+// Tries every way out of the seal that we know of, in the game's own frame, in the hidden check, in the file that lands in their folder and in the
 // hosted build (rules in the page, no headers), against a listener on this computer's network address that stands in for
 // the internet, and one on 127.0.0.1 for a page that moves itself to another program on this computer.
 // node test/seal.mjs     Needs Playwright (npm install in app/) and an installed Chrome. About half a minute.
@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createGame } from '../server/game.mjs';
+import { landedBody } from '../server/make.mjs';
 import { checkPage, chromePath, closeBrowser } from '../server/chrome.mjs';
 import { rules, seal } from '../server/seal.mjs';
 import http from 'node:http';
@@ -62,8 +63,11 @@ try {
     // Each place in a browser of its own, closed before the next one, so that nothing one sends is counted for another.
     const place = async (where, fn) => { const c = await browser.newContext({ acceptDownloads: true }), p = await c.newPage(); got = []; await fn(p); await settle(); await c.close(); if (got.length) failed.push(`${k} ${where}: ${got}`); };
     await place('in the game', async (p) => { await p.goto(game.url); await framed(p, w.url); });
-    const copy = path.join(home, `${k}.html`); fs.writeFileSync(copy, Buffer.from(await (await fetch(game.url.replace('/?', `/api/work/${w.id}/copy?`))).arrayBuffer()));
-    await place('saved', (p) => p.goto(`file://${copy}`));
+    // The file as it lands in their project folder when it is delivered (make.mjs landFile), opened from there.
+    const copy = path.join(home, 'project', `${k}.html`); fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.writeFileSync(copy, landedBody('page', fs.readFileSync(path.join(home, `.ambition-team/work/${w.id}/v1/index.html`)), k));
+    assert.ok(fs.readFileSync(copy, 'utf8').includes(`<p>${k}</p>`) && /Content-Security-Policy/.test(fs.readFileSync(copy, 'utf8')), `${k}: the landed file is the page, sealed`);
+    await place('in their folder', (p) => p.goto(`file://${copy}`));
     await place('hosted', async (p) => { await p.goto(`${host}/`); await framed(p, `${host}/${k}.html`); });
     got = []; const r = await checkPage(w.url, 'page'); await settle();
     if (got.length) failed.push(`${k} in the check: ${got}`); else if (!['webrtc', 'srcdoc', 'html', 'write', 'builtin', 'namespaced', 'blob', 'preconnect', 'comment', 'attribute', 'prefix'].includes(k) && !r.network.length) failed.push(`${k}: the check did not say it reached out`);

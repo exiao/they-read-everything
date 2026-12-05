@@ -67,7 +67,6 @@ textarea:focus, .say input:focus { outline: 3px solid #3f7fd6; outline-offset: 2
 .actions .btn { flex: 1 1 auto; }
 .speech { font-size: 18px; line-height: 1.42; overflow-wrap: anywhere; text-wrap: pretty; }
 .untyped { visibility: hidden; }
-.told { font-size: 24px; line-height: 1.12; font-weight: 800; letter-spacing: -0.018em; text-wrap: balance; overflow-wrap: anywhere; }
 .thinking { display: inline-flex; gap: 5px; padding: 8px 0; }
 .thinking i { width: 8px; height: 8px; background: var(--ink); animation: think 0.9s steps(2) infinite; }
 .thinking i:nth-child(2) { animation-delay: 0.15s; } .thinking i:nth-child(3) { animation-delay: 0.3s; }
@@ -88,8 +87,6 @@ textarea:focus, .say input:focus { outline: 3px solid #3f7fd6; outline-offset: 2
 .said .card { margin: 10px 2px 2px; }
 .in { font-weight: 700; display: flex; align-items: center; gap: 8px; }
 .in::before { content: ''; width: 10px; height: 10px; background: var(--teal); flex: none; }
-
-/* ---------- plan: two tap questions ---------- */
 
 /* ---------- open ---------- */
 .opening { padding: 24px 20px 20px; gap: 16px; overflow: visible; max-height: none; }
@@ -144,11 +141,8 @@ body[data-view] #board, body[data-view=opening] #hud, body[data-view=viewer] #hu
 .live { flex: 1 1 100%; font-size: 14px; line-height: 1.3; color: var(--teal); font-weight: 650; overflow-wrap: anywhere; }
 .live .job-time { color: var(--ink); margin-right: 8px; }
 .live.bad { color: var(--wine); }
-.done { display: flex; align-items: center; gap: 6px; font-weight: 750; color: var(--teal); flex: 1; }
 .card.ready { background: #fff6d9; animation: ready 0.5s steps(3) 3; }
 @keyframes ready { 50% { transform: translateY(-4px); } }
-.card.kept { background: #f1ead9; }
-.card.kept .card-quote { display: none; }
 .card.lit { animation: lit 0.9s steps(4); }
 @keyframes lit { 50% { background: #fff1b8; } }
 
@@ -167,7 +161,7 @@ body[data-view] #board, body[data-view=opening] #hud, body[data-view=viewer] #hu
 .tab { font: inherit; font-weight: 750; font-size: 15px; padding: 8px 14px; min-height: 40px; border: 0; background: transparent; color: var(--ink); cursor: pointer; box-shadow: inset 0 0 0 2px var(--ink); }
 .tab[aria-selected=true] { background: var(--gold); }
 .tab-stage { position: relative; min-height: 0; overflow: auto; }
-.view-foot { border-top: 3px solid var(--ink); padding: 12px 14px calc(14px + var(--safe-b)); display: grid; gap: 12px; }
+.view-foot { border-top: 3px solid var(--ink); padding: 12px 14px calc(14px + var(--safe-b)); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; }
 .view-says { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
 .view-says .portrait { width: 44px; height: 44px; flex: none; }
 .view-says > div { min-width: 0; display: grid; gap: 4px; }
@@ -178,8 +172,11 @@ body[data-view] #board, body[data-view=opening] #hud, body[data-view=viewer] #hu
 .view-actions { display: flex; flex-wrap: wrap; gap: 11px; padding: 0 3px; }
 .view-actions .btn { flex: 1 1 auto; white-space: nowrap; }
 .view-actions .primary { flex-grow: 2; }
-.view-sheet { display: grid; gap: 12px; padding: 0 3px; }
-.back-row { display: flex; align-items: center; gap: 12px; } .back-row .small { flex: 1; } .back-row .btn { flex: none; }
+.comment { grid-column: 1 / -1; display: grid; gap: 10px; padding: 0 3px; }
+.comment-row { display: flex; gap: 10px; align-items: stretch; }
+.comment-row textarea { flex: 1; min-width: 0; min-height: 48px; padding: 11px 14px; }
+.comment-row .btn { flex: none; }
+.comment textarea:disabled { background: #efe4cd; }
 .viewer-note { padding: 60px 24px; text-align: center; font-size: 18px; }
 .sheet-wrap { position: absolute; inset: 0; overflow: auto; outline: none; background: #ead7ae; padding: 20px 14px 40px; }
 .sheet { max-width: 660px; margin: 0 auto; background: #fff; padding: 28px 22px 40px; font-size: 18px; line-height: 1.58; font-weight: 450; overflow-wrap: anywhere; user-select: text; box-shadow: 0 6px 18px rgb(43 33 53 / 0.18); }
@@ -208,7 +205,7 @@ body[data-view] #board, body[data-view=opening] #hud, body[data-view=viewer] #hu
   .panel { width: 452px; max-height: calc(100dvh - 116px); }
   .who { padding: 16px 22px 0; } .body { padding: 16px 22px 18px; } .actions { padding: 4px 22px 22px; }
   .face { width: 128px; height: 128px; margin-top: -80px; }
-  .name { font-size: 25px; } .told { font-size: 27px; }
+  .name { font-size: 25px; }
   body[data-view=opening] #panel { justify-content: center; align-items: center; padding-top: 150px; }
   .opening { width: 480px; padding: 26px 26px 22px; }
   .logo canvas { width: 88%; }
@@ -219,7 +216,7 @@ body[data-view] #board, body[data-view=opening] #hud, body[data-view=viewer] #hu
   .mate .portrait { width: 40px; height: 40px; } .mate-name { font-size: 12px; }
   .view-head { padding: 12px 20px 14px; } .view-head h2 { font-size: 20px; }
   .view-foot { grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 14px 22px 18px; gap: 24px; }
-  .view-sheet { grid-column: 1 / -1; width: 100%; max-width: 760px; margin: 0 auto; }
+  .comment { width: 100%; max-width: 760px; margin: 0 auto; }
   .view-actions { flex-wrap: nowrap; }
   .sheet-wrap { padding: 34px 24px 60px; } .sheet { padding: 48px 56px 60px; } .sheet h2 { font-size: 36px; }
   .panel.end { width: 520px; }

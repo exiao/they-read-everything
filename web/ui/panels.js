@@ -33,14 +33,16 @@ export function plain({ title, onClose, body, actions, cls = '' }) {
 /** At most n words: the whole line is one tap away, in the logbook. */
 const words = (s, n) => { const w = String(s).split(/\s+/); return w.length > n ? `${w.slice(0, n).join(' ')}…` : s; };
 
+// A page, a game or a code change with a page to open is a prototype to try; the rest is work to see.
+const tryable = (w) => !!w && (['page', 'world', 'game'].includes(w.kind) || (w.kind === 'code' && !!w.url));
+
 export function card(m, on, { full = false } = {}) {
-  const p = person(m.who), q = m.quote || {};
+  const p = person(m.who), q = m.quote || {}, stop = (kind = '') => button(t('card.stop'), () => on.stop(m), { kind });
   const state = {
-    new: () => [full && h('p', { class: 'live' }, t('card.waits')), button(t('card.kickoff'), () => on.kickoff(m), { kind: 'primary' }), button(t('card.kill'), () => on.kill(m))],
-    working: () => [h('p', { class: 'live', 'aria-live': 'polite' }, h('span', { class: 'job-time tnum', 'data-since': m.startedAt }, ''), m.line || t('card.working')), button(t('card.kill'), () => on.kill(m), { kind: 'small' })],
-    ready: () => [button(t('card.see'), () => on.see(m), { kind: 'primary', ic: 'go' }), button(t('card.kill'), () => on.kill(m))],
-    kept: () => [h('p', { class: 'done' }, icon('keep'), t('card.kept')), button(t('card.open'), () => on.see(m), { kind: 'small' })],
-    failed: () => [h('p', { class: 'live bad' }, m.error ? cut(m.error, 90) : t('card.failed')), button(t('card.again'), () => on.again(m), { kind: 'primary' }), button(t('card.kill'), () => on.kill(m))],
+    new: () => [full && h('p', { class: 'live' }, t('card.waits')), button(t('card.go'), () => on.go(m), { kind: 'primary' }), stop()],
+    working: () => [h('p', { class: 'live', 'aria-live': 'polite' }, h('span', { class: 'job-time tnum', 'data-since': m.startedAt }, ''), m.line || t('card.working')), stop('small')],
+    ready: () => [button(t(tryable(m.work) ? 'view.try' : 'card.see'), () => on.see(m), { kind: 'primary', ic: 'go' }), stop()],
+    failed: () => [h('p', { class: 'live bad' }, m.error ? cut(m.error, 90) : t('card.failed')), button(t('card.go'), () => on.again(m), { kind: 'primary' }), stop()],
   }[m.state] || (() => []);
   return h('article', { class: `card ${m.state}`, 'data-mission': m.id, 'data-who': m.who, 'aria-label': `${p.name}: ${m.title}` },
     h('header', {}, portrait(m.who, m.state === 'ready' ? 'proud' : m.state === 'working' ? 'working' : ''), h('b', { class: 'card-who' }, p.name)),

@@ -36,6 +36,7 @@ const SESSIONS = [
   { id: 's5', engine: 'claude', project: 'waitlist', at: day(20), title: 'waitlist page or email', turns: [
     ['do we even need a waitlist page or just an email', 'Both have merits. A page gives you a link to share; an email is faster to start.'], ['ok lets decide later', 'Sounds good.']] },
 ];
+const PLAN = 'You put 31% in the PRD from an export with test salons in it; I will count it again without them.';
 const LABEL = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 const turnsOf = (s) => s.turns.map(([you, ai, tools = []], i) => ({ n: i + 1, t: s.at, you, ai, tools: tools.map((x) => ({ name: x.split(' ')[0], detail: x.split(' ').slice(1).join(' ') })) }));
 const meta = ({ turns, at, ...s }) => ({ ...s, label: LABEL[s.engine], start: at, end: at, typed: turns.length });
@@ -57,7 +58,8 @@ export function createStubApi() {
     const m = board.get(id.replace(/^w/, 'k').replace(/-v\d+$/, '')) || [...board.values()].find((x) => x.workId === id);
     const kind = m.deliverable.kind;
     return { id, missionId: m.id, who: m.who, kind, title: m.title, state: 'ready', version, seconds: 74, engine: 'claude', rulesUsed: note ? [note] : [], summary: 'Here it is. The numbers moved.', lands: m.lands,
-      landed: { kind: m.project.git ? 'branch' : 'local', where: m.lands }, ...WORK[kind], kept: false };
+      plan: PLAN, suggest: ['Lead with the 14%', 'Shorter, for a phone', 'Drop the test salon row'],
+      landed: kind === 'code' ? { kind: 'branch', where: m.lands, files: [{ file: 'day-view.js', added: 9, removed: 5 }] } : { kind: m.project.path ? 'file' : 'local', where: m.lands, file: m.lands.split('/').pop() }, ...WORK[kind] };
   };
   return {
     recorded: false,
@@ -65,29 +67,24 @@ export function createStubApi() {
     setEngine: async () => ({}),
     scan: (_, on) => play([[300, 'progress', { files: 10, totalFiles: 56 }], [700, 'progress', { files: 56, totalFiles: 56 }], [500, 'reading', {}],
       ...MISSIONS.map((m) => [900, 'mission', { mission: m }]), [400, 'done', { read: { missions: MISSIONS } }]], on),
-    kill: async (id) => { board.delete(id); return { ok: true }; },
-    plan: (id, on) => play([[600, 'delta', { text: 'I will start from the export in your folder and drop the three test salons. ' }], [500, 'delta', { text: 'Then one table, one number per salon.' }],
-      [300, 'questions', { questions: [{ id: 'q1', text: 'Count late cancels as no-shows?', options: ['Yes', 'No', 'Show both'] }] }], [100, 'done', {}]], on),
+    stop: async (id) => { board.delete(id); return { ok: true, left: [] }; },
     go: async (id) => { const m = board.get(id); m.workId = 'w' + id.slice(1); return { workId: m.workId }; },
     talk: (who, text, on) => {
       const ask = /\b(make|build|write|can you|could you)\b/i.test(text);
       const m = ask && { id: `k9${++extra}`, who, title: 'A deposits game for the all-hands', why: 'You asked just now.', quote: { text, t: new Date().toISOString(), project: 'deposits', chats: 1 },
         deliverable: { kind: 'game', file: 'index.html' }, project: { name: 'deposits', path: null, git: false }, lands: '~/.ambition-team/work/w9/index.html' };
       if (m) board.set(m.id, m);
-      return play([[500, 'delta', { text: ask ? 'Yes. I will put it on the board. ' : 'Mostly I read what you typed and look for what never got finished. ' }], [400, 'delta', { text: 'Kick it off when you want it.' }],
+      return play([[500, 'delta', { text: ask ? 'Yes. I will put it on the board. ' : 'Mostly I read what you typed and look for what never got finished. ' }], [400, 'delta', { text: 'Press Go when you want it.' }],
         ...(m ? [[200, 'mission', { mission: m }]] : []), [100, 'done', {}]], on);
     },
     events(id, on, after = 0) {
       const v = works.get(id)?.version || 1;
       if (v <= after) return () => {};
-      return play([[200, 'status', { state: 'working' }], [900, 'say', { text: 'Reading the export' }], [1400, 'say', { text: 'Dropping the test salons' }], [1400, 'file', { name: 'out', bytes: 900 }],
+      return play([[200, 'status', { state: 'working' }], ...(v > 1 ? [] : [[900, 'plan', { text: PLAN }]]), [900, 'say', { text: 'Reading the export' }], [1400, 'say', { text: 'Dropping the test salons' }], [1400, 'file', { name: 'out', bytes: 900 }],
         [900, 'ready', { work: works.get(id) || workOf(id, v) }]], on);
     },
     work: async () => [],
-    copyUrl: () => 'data:text/plain,stub',
-    keep: async (id) => ({ ...workOf(id), kept: true, landed: { kind: 'file', where: workOf(id).lands } }),
-    redo: async (id, note) => { const v = (works.get(id)?.version || 1) + 1; works.set(id, workOf(id, v, note)); return { id, version: v }; },
-    killWork: async () => ({ ok: true }),
+    comment: async (id, note) => { const v = (works.get(id)?.version || 1) + 1; works.set(id, workOf(id, v, note)); return { id, version: v }; },
     learned: async () => ({ lines: [{ who: 'investor', text: 'Check the export before the number goes on a slide.' }, { who: 'marketer', text: 'No emojis, ever, for Margo.' }, { who: 'engineer', text: 'Overlap means two lanes, not a colour.' }] }),
     teach: async () => ({ paths: ['~/.claude/skills/team-investor/SKILL.md', '~/.claude/CLAUDE.md'] }),
     sessions: async (q = '') => {

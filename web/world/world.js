@@ -147,7 +147,7 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
     const k = Math.max(w / sw, h / sh), cw = w / k, ch = h / k; let g = mk(w * 4, h * 4); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(src, (sw - cw) / 2, 0, cw, ch, 0, 0, w * 4, h * 4);
     const o = mk(w, h); o.imageSmoothingEnabled = true; o.imageSmoothingQuality = 'high'; o.drawImage(g.canvas, 0, 0, w, h); return o.canvas;
   }
-  // One small note per mission, in its owner's colour. Working ones blink, finished ones shine, kept ones are ticked.
+  // One small note per mission, in its owner's colour. Working ones blink, delivered ones shine, and are ticked once seen.
   let notes = [];
   const NOTE = { w: 12, h: 15, gap: 2 };
   function setBoard(cards = []) {
@@ -155,10 +155,10 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
     board.clearRect(0, 0, BOARD.w, BOARD.h);
     for (const n of notes) {
       const key = CAST[n.who]?.key || P.gold;
-      R(board, n.x + 1, n.y + 1, NOTE.w, NOTE.h, 'rgba(43,33,53,.25)'); R(board, n.x, n.y, NOTE.w, NOTE.h, n.state === 'kept' ? '#e8e1cf' : P.paper);
+      R(board, n.x + 1, n.y + 1, NOTE.w, NOTE.h, 'rgba(43,33,53,.25)'); R(board, n.x, n.y, NOTE.w, NOTE.h, n.state === 'seen' ? '#e8e1cf' : P.paper);
       R(board, n.x, n.y, NOTE.w, 3, key); R(board, n.x + NOTE.w / 2 - 1, n.y - 1, 2, 2, P.ink2);
       for (let y = n.y + 6; y < n.y + NOTE.h - 2; y += 3) R(board, n.x + 2, y, NOTE.w - 4 - ((y * 3) % 4), 1, '#b4946e');
-      if (n.state === 'kept') { L(board, n.x + 3, n.y + 9, n.x + 5, n.y + 11, P.teal); L(board, n.x + 5, n.y + 11, n.x + 9, n.y + 6, P.teal); }
+      if (n.state === 'seen') { L(board, n.x + 3, n.y + 9, n.x + 5, n.y + 11, P.teal); L(board, n.x + 5, n.y + 11, n.x + 9, n.y + 6, P.teal); }
     }
   }
 

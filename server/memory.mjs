@@ -41,7 +41,7 @@ export function retrieve(memories, { focus = [], topic = '', now = new Date().to
   return out;
 }
 
-/** What happened in the game: rules they earned, missions started, kept, killed. */
+/** What happened in the game: rules they earned, missions started and stopped. */
 export function createStore(dir) {
   const file = path.join(dir, 'memory.json');
   const d = { rules: {}, memories: [], killed: [], started: [], engine: null, skip: [], ending: null, ...readJson(file, {}) };
@@ -71,7 +71,7 @@ export function createStore(dir) {
       save();
     },
     known: (who) => d.memories.filter((m) => !m.who || m.who === who),
-    /** Killed: never on the board again, nor the same work in other words. Started: not offered twice. */
+    /** Stopped (`killed`, as it was first called): never on the board again, nor the same work in other words. Started: not offered twice. */
     addKilled(m) { if (!store.isKilled(note(m))) { d.killed = [...d.killed, note(m)].slice(-100); save(); } },
     isKilled: (m) => d.killed.some((k) => same(k, note(m))),
     addStarted(m) { if (!d.started.some((k) => same(k, note(m)))) { d.started = [...d.started, note(m)].slice(-100); save(); } },

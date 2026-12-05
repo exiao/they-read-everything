@@ -3,10 +3,12 @@
 //
 //   engine, engines: [{id, label, installed, sessions}]
 //   scan: [{t, event, data}]                    /api/scan as it streamed (progress, reading, mission…, done); t = ms from the start
-//   plans: { <missionId>: [{t, event, data}] }  /api/mission/:id/plan (delta…, questions, done)
 //   works: [{ missionId, work, events, redoes?, note? }]
-//                                               each version that was made: the first (no redoes), then each Redo with its note.
-//                                               work is the Work from `ready` (null if it failed), url and thumb relative to recorded/
+//                                               each version that was made: the first (no redoes), then each Comment with its note.
+//                                               work is the Work from `ready` (null if it failed), url and thumb relative to recorded/.
+//                                               Go plays the first; its events start with the plan (`plan`).
+//   plans: { <missionId>: [{t, event, data}] }  only in recordings made before Go planned: the plan said before the work,
+//                                               played here as the work's first line. `kept` on a version: where it landed then.
 //   ending: { lines: [{who, text}] }
 //   talks: [{ who, text, events }]              optional: /api/talk as it streamed (delta…, mission?, done) for what was typed then
 //   viewer: { sessions: [Session], turns: { <sessionId>: [Turn] } }
@@ -27,7 +29,6 @@ export async function createRecordedApi(base) {
   const versions = (work) => entries.filter((e) => idOf(e) === work); // in the order they were made
   const at = new Map(); // work id → which version this player has got to
   const now = (work) => versions(work)[at.get(work) || 0];
-  const kept = new Set();
   const none = () => new ApiError(t('rec.none'), { code: 'recorded' });
 
   // Plays a list of timed events, `rate` times faster; returns a way to stop it.
@@ -45,6 +46,19 @@ export async function createRecordedApi(base) {
     return () => (stopped = true);
   }
   const speed = (events, longest) => Math.max(1, (events?.at(-1)?.t || 0) / longest);
+  // An older recording said the plan before Go: it plays as the work's first line, and the work after it.
+  function planned(e) {
+    const done = !e.redoes && !e.events.some((x) => x.event === 'plan') && rec.plans?.[e.missionId]?.find((x) => x.event === 'done');
+    if (!done?.data?.plan) return e.events;
+    const i = e.events.findIndex((x) => x.event === 'status' && x.data.state === 'working'), t0 = i >= 0 ? e.events[i].t : 0;
+    return [...e.events.slice(0, i + 1), { t: t0 + done.t, event: 'plan', data: { text: done.data.plan } }, ...e.events.slice(i + 1).map((x) => ({ ...x, t: x.t + done.t }))];
+  }
+  // Where it landed: a file in the project folder (an older recording ran Keep for that), or the branch for code.
+  const missionOf = (id) => rec.read?.missions?.find((m) => m.id === id) || rec.talks?.flatMap((x) => x.events).find((x) => x.event === 'mission' && x.data.id === id)?.data;
+  function landedOf(e) {
+    const m = missionOf(e.missionId), l = (typeof e.kept === 'object' && e.kept) || (e.work.landed?.kind === 'local' && m?.project?.path ? { kind: 'file', where: m.lands } : e.work.landed);
+    return l && { ...l, file: l.file || (l.kind === 'branch' ? undefined : l.where.split('/').pop()) };
+  }
 
   return {
     recorded: true,
@@ -54,13 +68,7 @@ export async function createRecordedApi(base) {
     },
     async setEngine() {},
     scan(_, on) { return play(rec.scan, speed(rec.scan, 20000), on); },
-    async kill() {},
-    plan(mission, on) {
-      const p = rec.plans?.[mission];
-      if (p) return play(p, speed(p, 3000), on);
-      on('error', { message: t('rec.none'), code: 'recorded' });
-      return () => {};
-    },
+    async stop() { return { ok: true, left: [] }; },
     // Talking: only what was really typed in the run, and what came back.
     talkLine: (who) => rec.talks?.find((x) => x.who === who)?.text || null,
     talk(who, _, on) {
@@ -78,14 +86,14 @@ export async function createRecordedApi(base) {
     events(work, on, after = 0) {
       const e = now(work);
       if (!e || (e.work && (e.work.version || 1) <= after)) return () => {};
-      return play(e.events, speed(e.events, LONGEST), (event, data) =>
-        on(event, event === 'ready' && e.work ? { work: { ...e.work, url: abs(e.work.url), thumb: abs(e.work.thumb), kept: kept.has(work) } } : data));
+      const events = planned(e);
+      return play(events, speed(events, LONGEST), (event, data) =>
+        on(event, event === 'ready' && e.work ? { work: { ...e.work, url: abs(e.work.url), thumb: abs(e.work.thumb), landed: landedOf(e) } } : data));
     },
     async work() { return []; },
-    async keep(work) { kept.add(work); const e = now(work); return { landed: (typeof e?.kept === 'object' && e.kept) || e?.work?.landed }; },
-    // A note can only be the one really sent in the run.
+    // A comment can only be the one really sent in the run.
     redoNote: (work) => versions(work)[(at.get(work) || 0) + 1]?.note || null,
-    async redo(work) {
+    async comment(work) {
       const n = (at.get(work) || 0) + 1;
       if (!versions(work)[n]) throw none();
       at.set(work, n);

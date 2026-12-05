@@ -77,12 +77,11 @@ export function createLiveApi(token) {
     hello: () => json('/api/hello'),
     setEngine: (engine) => json('/api/engine', { id: engine }),
     scan: (opts, on) => stream('/api/scan' + (opts?.fresh ? '?fresh=1' : ''), null, ['done', 'error'], on),
-    kill: (mission) => json(`/api/mission/${id(mission)}/kill`, {}),
-    plan: (mission, on) => stream(`/api/mission/${id(mission)}/plan`, {}, ['done', 'error'], on),
-    go: (mission, answers) => json(`/api/mission/${id(mission)}/go`, { answers }),
+    go: (mission) => json(`/api/mission/${id(mission)}/go`, {}),
+    stop: (mission) => json(`/api/mission/${id(mission)}/stop`, {}),
     talk: (who, text, on) => stream('/api/talk', { who, text }, ['done', 'error'], on),
     // Replays from the start each time, so a dropped connection is simply opened again.
-    // `after` is the last version already seen: a redo replays it first.
+    // `after` is the last version already seen: a comment replays it first.
     events(work, on, after = 0) {
       let close = () => {}, stopped = false, tries = 0, over = false;
       const open = () => {
@@ -98,10 +97,7 @@ export function createLiveApi(token) {
       return () => { stopped = true; close(); };
     },
     work: () => json('/api/work'),
-    copyUrl: (work) => url(`/api/work/${id(work)}/copy`),
-    keep: (work) => json(`/api/work/${id(work)}/keep`, {}),
-    redo: (work, note) => json(`/api/work/${id(work)}/redo`, { note }),
-    killWork: (work) => json(`/api/work/${id(work)}/kill`, {}),
+    comment: (work, note) => json(`/api/work/${id(work)}/comment`, { note }),
     sessions: (q) => json('/api/sessions' + (q ? '?q=' + encodeURIComponent(q) : '')),
     session: async (s) => { try { return await json(`/api/sessions/${id(s)}`); } catch (e) { if (e.code === '404') return null; throw e; } },
     learned: () => json('/api/ending'),

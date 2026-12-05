@@ -6,9 +6,10 @@ import path from 'node:path';
 import { createGame } from '../server/game.mjs';
 import { startProcess, killGroup, childEnv, run } from '../server/engines.mjs';
 import { kitFiles, writeKit } from '../server/kit.mjs';
-import { fileFromAnswer, doneLine, parseCsv, unsaid, forAgent, onlyKind } from '../server/make.mjs';
+import { fileFromAnswer, doneLine, parseCsv, unsaid, forAgent, onlyKind, suggestions } from '../server/make.mjs';
 import { forbidden, portable, seal } from '../server/seal.mjs';
 import { readMade, putMade } from '../server/web.mjs';
+import { planLine } from '../server/plan.mjs';
 import { fakeHome } from './helper.mjs';
 
 const call = (port, p, { method = 'GET', headers = {}, body } = {}) => new Promise((ok, no) => {
@@ -36,7 +37,7 @@ test('the two ports', async (t) => {
     for (const origin of ['https://evil.example', 'null', `http://127.0.0.1:${g.madePort}`]) assert.equal((await call(g.port, `/api/hello${k}`, { headers: { origin } })).code, 403, origin);
     assert.equal((await call(g.port, `/api/hello${k}`, { headers: { origin: `http://localhost:${g.port}`, host: `localhost:${g.port}` } })).code, 200);
     assert.equal((await call(g.port, `/api/engine${k}`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"id":"claude"}' })).code, 415);
-    assert.equal((await call(g.port, `/api/work/${id}/redo${k}`, { method: 'POST', headers: json, body: JSON.stringify({ note: 'x'.repeat(70000) }) })).code, 413);
+    assert.equal((await call(g.port, `/api/work/${id}/comment${k}`, { method: 'POST', headers: json, body: JSON.stringify({ note: 'x'.repeat(70000) }) })).code, 413);
   });
   await t.test('the game page cannot be framed or read outside its folder', async () => {
     for (const p of ['/../server.mjs', '/%2e%2e/server.mjs', '/..%2fserver.mjs', '/ui/%2e%2e/%2e%2e/SPEC.md', '/recorded/../../server.mjs']) assert.notEqual((await call(g.port, p)).code, 200, p);
@@ -63,26 +64,25 @@ test('the two ports', async (t) => {
     const v = path.join(h.home, `.ambition-team/work/${id}/v1`), secret = path.join(h.home, 'secret.html'), page = path.join(v, 'index.html');
     fs.rmSync(page); fs.symlinkSync(secret, page);
     const [w] = JSON.parse((await call(g.port, `/api/work${k}`)).body);
-    assert.equal((await call(g.madePort, new URL(w.url).pathname)).code, 404); assert.equal((await call(g.port, `/api/work/${id}/copy${k}`)).code, 404);
+    assert.equal((await call(g.madePort, new URL(w.url).pathname)).code, 404);
     assert.equal(readMade(v, 'index.html'), null); fs.rmSync(page); fs.linkSync(secret, page); assert.equal(readMade(v, 'index.html'), null, 'nor a second name for a file elsewhere');
     putMade(v, 'index.html', 'new'); assert.equal(fs.readFileSync(secret, 'utf8'), 'no'); assert.equal(readMade(v, 'index.html').toString(), 'new');
   });
   await t.test('odd requests', async () => {
     const post = (p, b) => call(g.port, `${p}${k}`, { method: 'POST', headers: json, body: JSON.stringify(b) });
     assert.equal((await call(g.port, `/api/%E0%A4%A${k}`)).code, 400);
-    assert.equal((await post('/api/mission/knothere0000/plan', {})).code, 404, 'no mission that is not on the board');
+    assert.equal((await post('/api/mission/knothere0000/go', {})).code, 404, 'no mission that is not on the board');
     assert.equal((await post('/api/reads', { id: 'claude', on: false })).code, 200); assert.equal(JSON.parse((await call(g.port, `/api/hello${k}`)).body).engines.find((e) => e.id === 'claude').read, false); await post('/api/reads', { id: 'claude', on: true });
-    for (const gone of ['/api/own', '/api/make', '/api/kit', `/api/work/${id}/bigger`, `/api/finding/${id}/wrong`]) assert.equal((await post(gone, {})).code, 404, gone);
+    for (const gone of ['/api/own', '/api/make', '/api/kit', `/api/work/${id}/bigger`, `/api/finding/${id}/wrong`, `/api/work/${id}/keep`, `/api/work/${id}/kill`, `/api/work/${id}/redo`, `/api/work/${id}/stop`, '/api/mission/knothere0000/plan', '/api/mission/knothere0000/kill']) assert.equal((await post(gone, {})).code, 404, gone);
+    assert.equal((await call(g.port, `/api/work/${id}/copy${k}`)).code, 404, 'no Save copy');
     assert.equal((await call(g.port, `/api/lines${k}`)).code, 404);
   });
   await t.test('the same game twice: the second one finds the first', async () => {
     await assert.rejects(createGame({ home: h.home, quiet: true }), { code: 'open', url: g.url });  });
-  await t.test('keep, events from the start, unknown work', async () => {
-    assert.equal(JSON.parse((await call(g.port, `/api/work/${id}/keep${k}`, { method: 'POST', headers: json, body: '{}' })).body).kept, true);
+  await t.test('events from the start, unknown work', async () => {
     assert.match((await call(g.port, `/api/work/${id}/events${k}`)).body, /event: status[\s\S]*event: ready/);
     assert.equal((await call(g.port, `/api/work/${id}/events${k}`, { headers: { 'last-event-id': '2' } })).code, 204);
-    assert.equal((await call(g.port, `/api/work/nope/keep${k}`, { method: 'POST', headers: json, body: '{}' })).code, 404);
-    assert.equal(JSON.parse((await call(g.port, `/api/memory/designer${k}`)).body).memories[0].kind, 'kept');
+    assert.equal((await call(g.port, `/api/work/nope/comment${k}`, { method: 'POST', headers: json, body: '{"note":"x"}' })).code, 404);
   });
   await t.test('TEAM_HOME: state, logs and skills all stay inside it', async () => {
     assert.ok(g.dir.startsWith(h.home)); assert.ok(fs.existsSync(path.join(h.home, '.ambition-team/memory.json')));
@@ -155,17 +155,29 @@ test('made pages: the ways round the seal are named, and gone from what is serve
 
 test('a redo that fails leaves the version they had', async () => {
   const h = fakeHome(), id = 'w0123456789';
-  h.put(`.ambition-team/work/${id}/work.json`, JSON.stringify({ id, who: 'marketer', kind: 'doc', file: 'a-text.md', slug: 'a-text', mode: 'folder', title: 'A text', brief: 'b', state: 'working', version: 2, kept: false, rulesUsed: [], good: { state: 'ready', version: 1, kept: true, summary: 'The first one.', rulesUsed: [] } }));
+  h.put(`.ambition-team/work/${id}/work.json`, JSON.stringify({ id, who: 'marketer', kind: 'doc', file: 'a-text.md', slug: 'a-text', mode: 'folder', title: 'A text', brief: 'b', state: 'working', version: 2, rulesUsed: [], good: { state: 'ready', version: 1, summary: 'The first one.', suggest: ['Shorter'], rulesUsed: [] } }));
   h.put(`.ambition-team/work/${id}/v1/a-text.md`, 'the good one');
   const g = await createGame({ home: h.home, quiet: true }), [w] = g.works.list();
-  assert.deepEqual([w.state, w.version, w.kept, w.text], ['ready', 1, true, 'the good one']);
-  const c = g.works.copy(id); assert.deepEqual([c.name, String(c.body)], ['a-text.md', 'the good one']);
+  assert.deepEqual([w.state, w.version, w.text, w.suggest], ['ready', 1, 'the good one', ['Shorter']]);
   await g.close(); h.done();
 });
 
 test('tables and say: comments', () => {
   assert.deepEqual(parseCsv('\ufeffa,b\r\n"x, y","say ""hi""\n there"\n\n1,2'), { columns: ['a', 'b'], rows: [['x, y', 'say "hi"\n there'], ['1', '2']] });
   assert.equal(unsaid('<p>\n  <!-- say: The towels first. -->\n<b>x</b><script>/* say: Fast. */ go()</script>'), '<p>\n<b>x</b><script>go()</script>');
+});
+test('suggested comments: at most three, at most six words each, nothing secret, no repeats', () => {
+  assert.deepEqual(suggestions(['Lead with the 9.6%.', 'lead with the 9.6%', 'Mail it to margo@tubside.example', 'Paste key sk-ant-abcdefghijklmnopqrstuvwxyz0123', 'This one is far too long to tap on', 'Shorter, for a phone', 7, 'One more', 'And a fourth']),
+    ['Lead with the 9.6%', 'Shorter, for a phone', 'One more']);
+  assert.deepEqual(suggestions('Shorter'), []); assert.deepEqual(suggestions(undefined), []);
+  // A backtick or quote lost in formatting must not show a password: redacted as it came and again after, and dropped if either touches it.
+  for (const x of ['Say the password is `correct horse battery`', 'the `password`: hunter two three', 'Use **password: "correct horse"**']) assert.deepEqual(suggestions([x]), [], x);
+});
+test('the plan: redacted as it came and again once cut to one sentence; a plan a secret still shows in is not said', () => {
+  assert.equal(planLine('I check it; the password is `correct horse battery`. Then more.', 'T.'), 'I check it; the password is [redacted].');
+  assert.equal(planLine('I log in with the `password`: hunter two three. Then I count.', 'Recount it.'), 'Recount it.');
+  assert.equal(planLine('I read day-view.js first. Then I swap mouse for pointer events.', 'T.'), 'I read day-view.js first.');
+  assert.deepEqual(doneLine('DONE {"summary":"s","suggest":["A","B"]}').suggest, ['A', 'B']);
 });
 test('answers that carry the file inside', () => {
   assert.equal(fileFromAnswer('ok\n<<<FILE index.html\n<p>a</p>\nFILE>>>\nDONE {"summary":"s"}', 'index.html'), '<p>a</p>');

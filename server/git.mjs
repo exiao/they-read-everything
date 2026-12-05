@@ -2,7 +2,7 @@
 // Each attempt (the first one and every Redo) runs in a fresh worktree of its own, detached at the branch's tip; the server
 // commits there and moves the branch only if it is still where the attempt began. Nothing is ever reset, cleaned or forced:
 // a worktree goes only by a plain `git worktree remove`, and only when it holds nothing but its last commit.
-// It never pushes, never checks anything out in the player's folder, never moves another branch.
+// It never pushes, never checks anything out in the player's folder, never moves another branch, and never deletes a branch.
 // Every command runs without the repo's hooks, fsmonitor, signing or external diff tools. One thing still runs as it does for
 // any checkout: a clean or smudge filter that the player's own git config sets for the repo (git-lfs is one; its download is off).
 import { execFile } from 'node:child_process';
@@ -103,22 +103,12 @@ export async function inUse(repo, branch) {
     return dirs.some((d) => [`ref: ${ref}`, ref, branch].some((x) => [says(path.join(d, 'HEAD')), says(path.join(d, 'rebase-merge/head-name')), says(path.join(d, 'rebase-apply/head-name')), says(path.join(d, 'BISECT_START'))].includes(x)));
   } catch { return true; }
 }
-/** The branch moves to `commit`, only while nobody has it checked out and it is still at `from`. Throws otherwise. */
-export async function advance(repo, branch, commit, from) {
-  if (await inUse(repo, branch)) throw Object.assign(new Error(`Switch away from ${branch} first.`), { status: 409 });
-  await git(repo, ['update-ref', `refs/heads/${branch}`, commit, from]);
-}
 /**
- * Not kept: the branch goes. Only ever a team/ branch, never one with a kept version on it, never one in use in any
- * worktree, only while every commit on it since `base` is one the game made (`commits`), and only if its tip is still the
- * one that was looked at (update-ref -d with that tip: one step, in git).
+ * The branch moves to `commit`, only while it is a branch of its own (never a symbolic ref, which would move the branch it
+ * points at), nobody has it checked out, and it is still at `from` (compare and swap, in git). Throws otherwise.
  */
-export async function dropBranch(repo, { branch, base, commits = [], kept }) {
-  if (kept || !/^team\/[a-z0-9-]+$/.test(branch ?? '')) return;
-  if (await git(repo, ['symbolic-ref', '-q', `refs/heads/${branch}`]).then(() => true, () => false)) return; // an alias for another branch: never
-  const tip = (await git(repo, ['rev-parse', '--verify', '-q', `refs/heads/${branch}^{commit}`]).catch(() => '')).trim();
-  if (!/^[0-9a-f]{40,64}$/.test(tip)) return;
-  const on = (await git(repo, ['rev-list', `${base}..${tip}`]).catch(() => null))?.trim().split('\n').filter(Boolean);
-  if (!on || !on.every((c) => commits.includes(c)) || (await inUse(repo, branch))) return;
-  await git(repo, ['update-ref', '--no-deref', '-d', `refs/heads/${branch}`, tip]).catch(() => {});
+export async function advance(repo, branch, commit, from) {
+  if (await git(repo, ['symbolic-ref', '-q', `refs/heads/${branch}`]).then(() => true, () => false)) throw new Error(`${branch} points at another branch.`);
+  if (await inUse(repo, branch)) throw Object.assign(new Error(`Switch away from ${branch} first.`), { status: 409 });
+  await git(repo, ['update-ref', '--no-deref', `refs/heads/${branch}`, commit, from]);
 }

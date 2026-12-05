@@ -1,4 +1,4 @@
-// The whole loop through the real server, with a stand-in for the AI (stub/claude): board, plan, go, redo, keep, kill, ending.
+// The whole loop through the real server, with a stand-in for the AI (stub/claude): board, Go (plan, then work), delivered, comment, stop, ending.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,7 +33,7 @@ const untouched = () => {
   assert.equal(git('rev-parse', 'gus/old'), before.gus, 'other branches stay'); assert.equal(execFileSync('git', ['-C', remote, 'show-ref'], { encoding: 'utf8' }), before.remote, 'nothing pushed');
 };
 
-// A second repo, for a doc that lands on a branch.
+// A second repo: a doc there lands as a file in the folder, not on a branch.
 const notes = path.join(g.dir, 'work/weekly-update'), ngit = (...a) => execFileSync('git', ['-C', notes, ...a], { encoding: 'utf8' }).trim();
 ngit('init', '-q', '-b', 'main'); ngit('add', '-A'); ngit('-c', 'user.name=N', '-c', 'user.email=n@x', 'commit', '-q', '-m', 'sent');
 await post('/api/engine', { id: 'claude' });
@@ -55,15 +55,16 @@ test('the board: at most five missions, every quote typed in the log on that day
   assert.ok(Object.values(Object.groupBy(read.missions, (m) => m.who)).every((l) => l.length <= 2));
 });
 
-test('code: plan, go, a branch of its own; redo makes a rule; kill takes branch and worktree away', async () => {
-  const m = byKind('code'), plan = await post(`/api/mission/${m.id}/plan`);
-  const qs = plan.find((e) => e.event === 'questions').data;
-  assert.equal(qs.length, 1, 'at most one question'); assert.ok(qs.every((q) => q.options.length >= 2 && q.options.length <= 3));
-  assert.equal(plan.at(-1).data.plan, 'I will read day-view.js and change the drag.');
-  const { workId } = await post(`/api/mission/${m.id}/go`, { answers: { q1: 'Both', q2: 'Yes', q9: 'not asked' } });
-  assert.equal((await post(`/api/mission/${m.id}/go`, {})).status, 409, 'one job per mission');
-  const w = (await ready(workId)).data;
-  assert.equal(w.landed.kind, 'branch'); assert.match(w.landed.diffStat, /1 file changed/); assert.match(w.diff, /\+\s+el\.onpointerdown/);
+test('code: Go says the plan, then works on a branch of its own; a comment makes a rule; Stop takes the card away and deletes nothing', async () => {
+  const m = byKind('code'), { workId } = await post(`/api/mission/${m.id}/go`);
+  assert.equal((await post(`/api/mission/${m.id}/go`)).status, 409, 'one job per mission');
+  const evs = await events(await fetch(url(`/api/work/${workId}/events`))), plan = evs.findIndex((e) => e.event === 'plan');
+  assert.equal(evs[plan]?.data.text, 'I will read day-view.js and change the drag.', 'the plan, in one sentence');
+  assert.ok(plan < evs.findIndex((e) => e.event === 'say'), 'said before any work'); assert.equal(evs[plan - 1].data.state, 'working', 'while it is working');
+  const w = evs.at(-1).data;
+  assert.equal(w.plan, 'I will read day-view.js and change the drag.');
+  assert.deepEqual(w.suggest, ['Lead with the 9.6%', 'Shorter, for a phone', 'One more'], 'three suggested comments, short, no secret');
+  assert.equal(w.landed.kind, 'branch'); assert.match(w.landed.diffStat, /1 file changed/); assert.deepEqual(w.landed.files.map((f) => f.file), ['day-view.js']); assert.match(w.diff, /\+\s+el\.onpointerdown/);
   assert.match(w.url, /\/try\.html$/, 'a change to what a page shows can be tried');
   const tried = await (await fetch(w.url)).text();
   assert.match(tried, /el\.onpointerdown/, 'the page with the changed script inside it'); assert.doesNotMatch(tried, /<script[^>]*\ssrc=/);
@@ -71,136 +72,124 @@ test('code: plan, go, a branch of its own; redo makes a rule; kill takes branch 
   assert.equal(git('rev-list', '--count', `main..${branch}`), '1'); assert.equal(git('rev-parse', `${branch}~1`), before.head, 'from their HEAD');
   assert.equal(git('log', '-1', '--format=%an', branch), 'Nell', 'author from the repo\'s own settings');
   const job = JSON.parse(fs.readFileSync(path.join(g.dir, 'work', workId, 'work.json'), 'utf8'));
-  assert.match(job.mission.answers['Which phone first?'], /^Both$/); assert.equal(Object.keys(job.mission.answers).length, 1, 'only answers to questions that were asked');
+  assert.equal(job.mission.plan, w.plan, 'the plan goes into the brief'); assert.equal(job.planner, undefined);
   untouched();
 
-  const r = await post(`/api/work/${workId}/redo`, { note: 'Phones first, always.' });
+  const r = await post(`/api/work/${workId}/comment`, { note: w.suggest[1] });
   assert.equal(r.version, 2);
   const mem = await (await fetch(url('/api/memory/engineer'))).json();
-  assert.deepEqual(mem.rules.map((x) => x.text), ['Phones first, always.'], 'the note is a rule Kit keeps');
-  const w2 = (await ready(workId)).data;
-  assert.equal(w2.version, 2); assert.deepEqual(w2.rulesUsed, ['Phones first, always.'], 'and is seen to use, as the rule it keeps');
-  assert.equal(git('rev-list', '--count', `main..${branch}`), '2'); assert.match(git('show', `${branch}:day-view.js`), /Phones first, always\./);
+  assert.deepEqual(mem.rules.map((x) => x.text), ['Shorter, for a phone'], 'the comment is a rule Kit keeps');
+  const e2 = await events(await fetch(url(`/api/work/${workId}/events`))), w2 = e2.at(-1).data;
+  assert.ok(!e2.some((e) => e.event === 'plan'), 'no second plan'); assert.equal(w2.version, 2); assert.deepEqual(w2.rulesUsed, ['Shorter, for a phone'], 'and is seen to use, as the rule it keeps');
+  assert.equal(git('rev-list', '--count', `main..${branch}`), '2'); assert.match(git('show', `${branch}:day-view.js`), /Shorter, for a phone/);
   untouched();
 
-  assert.equal((await post(`/api/work/${workId}/kill`)).ok, true);
-  assert.throws(() => git('show-ref', '--verify', `refs/heads/${branch}`), 'the branch is gone');
-  assert.equal(git('worktree', 'list').split('\n').length, 1, 'the worktree is gone'); assert.ok(!fs.existsSync(path.join(g.dir, 'work', workId)));
+  const tip = git('rev-parse', branch), k = await post(`/api/mission/${m.id}/stop`);
+  assert.equal(k.ok, true); assert.ok(k.left.some((x) => x.startsWith(`${branch} in `)), 'Stop says where the work is');
+  assert.equal(git('rev-parse', branch), tip, 'and deletes nothing: the branch stays'); assert.ok(fs.existsSync(path.join(g.dir, 'work', workId, 'work.json')));
 
-  // Killed the moment it starts, while its worktree is still being made: nothing of it stays.
-  const race = { id: 'k00000000bb', who: 'engineer', deliverable: { kind: 'code', file: null }, slug: 'race', title: 'Race', brief: '', why: '', quote: { text: 'x', t: '' }, project: { name: 'calendar', path: repo, git: true }, lands: '' };
-  g.works.create(race); await g.works.kill('w00000000bb'); await new Promise((r) => setTimeout(r, 1500)); // whatever was under way has landed
-  assert.throws(() => git('show-ref', '--verify', 'refs/heads/team/race'), 'its branch is gone'); assert.ok(!fs.existsSync(path.join(g.dir, 'work/w00000000bb')));
-  untouched();
+  // Stopped the moment it starts, while its worktree is still being made: it stops, and nothing is deleted.
+  g.works.create(codeJob('bb', 'Race')); await g.works.stop('w00000000bb'); await new Promise((r) => setTimeout(r, 1500)); // whatever was under way has landed
+  assert.ok(['failed', 'ready'].includes(g.works.get('w00000000bb').state) && g.works.get('w00000000bb').stopped); assert.ok(fs.existsSync(path.join(g.dir, 'work/w00000000bb')));
   untouched();
   const again = (await events(await fetch(url('/api/scan')))).at(-1).data;
-  assert.ok(!again.missions.some((x) => x.id === m.id), 'killed is off the board for good');
+  assert.ok(!again.missions.some((x) => x.id === m.id), 'stopped is off the board for good');
 });
 
-test('Keep: a branch stays and its worktree goes; a file goes in their folder and never over another', async () => {
-  const d = byKind('doc');
-  assert.equal((await post(`/api/mission/${d.id}/go`, {})).status, 409, 'no Go before the plan');
-  await post(`/api/mission/${d.id}/plan`);
-  const { workId: docId } = await post(`/api/mission/${d.id}/go`, {});
-  assert.equal(d.project.git, true); assert.match(d.lands, /^weekly-update\.md on branch team\//);
-  const dw = (await ready(docId)).data;
-  assert.equal(dw.landed.kind, 'branch'); assert.match(dw.text, /^# Save the weekly update/);
-  assert.equal(ngit('worktree', 'list').split('\n').length, 1, 'its work is on the branch, and the attempt\'s worktree is gone, so they can check the branch out');
-  const dk = await post(`/api/work/${docId}/keep`);
-  assert.equal(dk.kept, true); assert.equal(ngit('worktree', 'list').split('\n').length, 1);
-  assert.match(ngit('show', `${dw.landed.where.split(' ')[0]}:weekly-update.md`), /^# Save the weekly update/, 'and the branch stays');
-  assert.equal(ngit('status', '--porcelain'), ''); assert.equal(ngit('symbolic-ref', '--short', 'HEAD'), 'main');
-  assert.equal((await post(`/api/work/${docId}/kill`)).status, 409, 'kept work is not killed');
-  // They work on the kept branch, then send it back and kill it: their commit keeps the branch.
-  const db = dw.landed.where.split(' ')[0];
-  ngit('checkout', '-q', db); ngit('-c', 'user.name=N', '-c', 'user.email=n@x', 'commit', '-q', '--allow-empty', '-m', 'mine'); const theirs = ngit('rev-parse', 'HEAD'); ngit('checkout', '-q', 'main');
-  await post(`/api/work/${docId}/redo`, { note: 'Shorter.' }); await ready(docId);
-  assert.equal((await post(`/api/work/${docId}/kill`)).ok, true);
-  assert.equal(ngit('merge-base', '--is-ancestor', theirs, db), '', 'a branch with a commit of theirs on it stays');
+const codeJob = (n, title) => ({ id: `k00000000${n}`, who: 'engineer', deliverable: { kind: 'code', file: null }, slug: title.toLowerCase().replace(/ /g, '-'), title, brief: '', why: '', quote: { text: title, t: '' }, project: { name: 'calendar', path: repo, git: true }, lands: '' });
+const docJob = (n, title) => ({ id: `k00000000${n}`, who: 'marketer', deliverable: { kind: 'doc', file: `${n}.md` }, slug: title.toLowerCase().replace(/ /g, '-'), title, brief: '', why: '', quote: { text: title, t: '' }, project: { name: 'weekly-update', path: notes, git: true }, lands: '' });
 
+test('delivered work lands in their folder on its own, never over another; Stop deletes none of it', async () => {
+  // A doc in a git project: a file in their folder, as it is delivered. No branch, nothing committed, nothing else changed.
+  const d = byKind('doc'), sent = fs.readFileSync(path.join(notes, 'sent.md'), 'utf8');
+  assert.equal(d.project.git, true); assert.equal(d.lands, `${d.project.path}/weekly-update.md`);
+  const { workId: docId } = await post(`/api/mission/${d.id}/go`);
+  const dw = (await ready(docId)).data, landed = path.join(notes, 'weekly-update.md');
+  assert.deepEqual([dw.landed.kind, dw.landed.file], ['file', 'weekly-update.md']); assert.match(fs.readFileSync(landed, 'utf8'), /^# Save the weekly update/);
+  assert.equal(ngit('status', '--porcelain'), '?? weekly-update.md', 'only the new file'); assert.equal(ngit('branch', '--list', 'team/*'), '', 'and no branch');
+  assert.equal(fs.readFileSync(path.join(notes, 'sent.md'), 'utf8'), sent);
+  const k = await post(`/api/mission/${d.id}/stop`);
+  assert.ok(k.left.includes(landed), 'Stop says where it is'); assert.ok(fs.existsSync(landed), 'and it stays'); fs.rmSync(landed);
+
+  // A table next to a file of theirs with the same name: it lands beside it. A comment lands the next version beside that.
   const t = byKind('table'), mine = path.join(t.project.path, t.deliverable.file);
   fs.writeFileSync(mine, 'mine\n');
-  await post(`/api/mission/${t.id}/plan`);
-  const { workId } = await post(`/api/mission/${t.id}/go`, {});
-  const w = (await ready(workId)).data;
-  assert.equal(w.landed.kind, 'local'); assert.deepEqual(w.data.columns, ['salon', 'no-shows', 'of bookings']);
-  const k = await post(`/api/work/${workId}/keep`);
-  assert.equal(k.landed.kind, 'file'); assert.ok(k.landed.where.endsWith('no-show-recount-2.csv'), k.landed.where);
-  assert.equal(fs.readFileSync(mine, 'utf8'), 'mine\n', 'never over what was there');
-  assert.match(fs.readFileSync(path.join(t.project.path, 'no-show-recount-2.csv'), 'utf8'), /^salon,no-shows/);
-  assert.equal((await post(`/api/work/${workId}/keep`)).landed.where, k.landed.where, 'keeping twice copies once');
+  const { workId } = await post(`/api/mission/${t.id}/go`);
+  const w = (await ready(workId)).data, v1 = path.join(t.project.path, 'no-show-recount-2.csv');
+  assert.deepEqual([w.landed.kind, w.landed.file], ['file', 'no-show-recount-2.csv']); assert.deepEqual(w.data.columns, ['salon', 'no-shows', 'of bookings']);
+  assert.equal(fs.readFileSync(mine, 'utf8'), 'mine\n', 'never over what was there'); assert.match(fs.readFileSync(v1, 'utf8'), /^salon,no-shows/);
+  await post(`/api/work/${workId}/comment`, { note: 'Put the row that hurts first.' });
+  const w2 = (await ready(workId)).data, v2 = path.join(t.project.path, 'no-show-recount-3.csv');
+  assert.equal(w2.landed.file, 'no-show-recount-3.csv'); assert.match(fs.readFileSync(v2, 'utf8'), /row that hurts/);
+  // Stop: both versions stay where they landed, edited or not, and it says where.
+  fs.appendFileSync(v1, 'my own row,1,1\n');
+  const s = await post(`/api/mission/${t.id}/stop`);
+  assert.ok(s.left.includes(v1) && s.left.includes(v2), JSON.stringify(s.left));
+  assert.match(fs.readFileSync(v1, 'utf8'), /my own row/); assert.match(fs.readFileSync(v2, 'utf8'), /row that hurts/); assert.equal(fs.readFileSync(mine, 'utf8'), 'mine\n');
+  fs.rmSync(v1); fs.rmSync(v2); fs.rmSync(mine);
 });
 
-const job = (n, title) => ({ id: `k00000000${n}`, who: 'marketer', deliverable: { kind: 'doc', file: `${n}.md` }, slug: title.toLowerCase().replace(/ /g, '-'), title, brief: '', why: '', quote: { text: title, t: '' }, project: { name: 'weekly-update', path: notes, git: true }, lands: '' });
-
-test('a version once kept stays: Redo after Keep, then Kill, leaves its branch and commit', async () => {
-  const w = g.works.create(job('cc', 'Kept then redone')), branch = 'team/kept-then-redone';
-  await ready(w.id); const v1 = g.works.get(w.id).repo.commits[0];
-  assert.equal((await post(`/api/work/${w.id}/keep`)).kept, true);
-  assert.equal((await post(`/api/work/${w.id}/redo`, { note: 'Shorter.' })).version, 2); await ready(w.id);
-  const k = await post(`/api/work/${w.id}/kill`); assert.equal(k.ok, true, 'the second version is not kept, so it can be killed');
-  assert.equal(ngit('merge-base', '--is-ancestor', v1, branch), '', 'and the kept version stays on its branch');
-  // Keep and Kill sent at once are done one after the other: what is said to be kept is never gone.
-  const e = g.works.create(job('ee', 'Kept or killed')); await ready(e.id);
-  const [kept, killed] = await Promise.all([post(`/api/work/${e.id}/keep`), post(`/api/work/${e.id}/kill`)]);
-  const there = (() => { try { return !!ngit('show-ref', '--verify', 'refs/heads/team/kept-or-killed'); } catch { return false; } })();
-  if (kept.kept) { assert.equal(killed.status, 409); assert.ok(there, 'kept, so its branch is there'); } else { assert.equal(killed.ok, true); assert.ok(!there); }
+test('Comment and Stop sent at once are done one after the other: no new version lands after Stop, and nothing is deleted', async () => {
+  const e = g.works.create(docJob('ee', 'Commented or stopped')); await ready(e.id);
+  const file = path.join(notes, 'ee.md'); assert.ok(fs.existsSync(file));
+  const [c, k] = await Promise.all([post(`/api/work/${e.id}/comment`, { note: 'Shorter.' }), g.works.stop(e.id)]);
+  assert.equal(k.ok, true); assert.ok(c.status === 200 || c.status === 404, JSON.stringify(c));
+  await new Promise((r) => setTimeout(r, 600));
+  assert.ok(fs.existsSync(file)); assert.ok(!fs.readdirSync(notes).some((f) => /^ee-\d\.md$/.test(f)), 'no second version landed');
+  assert.equal((await post(`/api/work/${e.id}/comment`, { note: 'Again.' })).status, 404, 'a stopped card takes no comment');
+  fs.rmSync(file);
 });
 
-test('an attempt that is stopped leaves its worktree exactly as it was, the card says where, and Kill leaves it too', async () => {
-  const w = g.works.create(job('dd', 'A slow one')), branch = 'team/a-slow-one';
+test('an attempt that is stopped leaves its worktree exactly as it was, and Stop says where', async () => {
+  const w = g.works.create(codeJob('dd', 'A slow one')), branch = 'team/a-slow-one';
   for (let i = 0; i < 100 && !(w.state === 'working' && w.tree); i++) await new Promise((r) => setTimeout(r, 50));
   const tree = w.tree.workTree;
-  fs.writeFileSync(path.join(tree, 'half.md'), 'half done\n'); fs.appendFileSync(path.join(tree, 'x.md'), 'mine\n'); // what it (or they) had done so far
-  await post(`/api/work/${w.id}/stop`); const end = await ready(w.id);
-  assert.equal(end.data.state, 'failed'); assert.ok(end.data.error.includes(path.basename(tree)), end.data.error);
-  assert.equal(fs.readFileSync(path.join(tree, 'half.md'), 'utf8'), 'half done\n'); assert.match(fs.readFileSync(path.join(tree, 'x.md'), 'utf8'), /mine/);
-  assert.match((await (await fetch(url('/api/work'))).json()).find((x) => x.id === w.id).left[0], /tree-1-/);
-  const k = await post(`/api/work/${w.id}/kill`);
-  assert.equal(k.ok, true); assert.match(k.left[0], /tree-1-/, 'Kill says it is still there');
-  assert.equal(fs.readFileSync(path.join(tree, 'half.md'), 'utf8'), 'half done\n'); assert.match(ngit('worktree', 'list'), /tree-1-/);
-  assert.ok(!fs.existsSync(path.join(g.dir, 'work', w.id, 'work.json')), 'the job itself is gone');
-  assert.throws(() => ngit('show-ref', '--verify', `refs/heads/${branch}`), 'and its branch, which had nothing on it');
+  fs.writeFileSync(path.join(tree, 'half.md'), 'half done\n'); fs.appendFileSync(path.join(tree, 'day-view.js'), '// mine\n'); // what it (or they) had done so far
+  const k = await g.works.stop(w.id);
+  assert.equal(k.ok, true); assert.ok(k.left.some((x) => /tree-1-/.test(x)), 'Stop says it is still there');
+  assert.equal(fs.readFileSync(path.join(tree, 'half.md'), 'utf8'), 'half done\n'); assert.match(fs.readFileSync(path.join(tree, 'day-view.js'), 'utf8'), /mine/); assert.match(git('worktree', 'list'), /tree-1-/);
+  assert.ok(fs.existsSync(path.join(g.dir, 'work', w.id, 'work.json')), 'the job stays'); assert.ok(git('rev-parse', branch), 'and its branch');
+  untouched();
 });
 
-test('never under somebody: Redo on a branch they have checked out, or a branch checked out while it works, is refused and nothing is lost', async () => {
-  const w = g.works.create(job('a1', 'Checked out')), branch = 'team/checked-out';
-  await ready(w.id); await post(`/api/work/${w.id}/keep`);
-  const theirs = path.join(h.home, 'their-checkout'); ngit('worktree', 'add', '-q', theirs, branch); const tip = ngit('rev-parse', branch);
-  const r = await post(`/api/work/${w.id}/redo`, { note: 'Again.' });
-  assert.equal(r.status, 409); assert.match(r.error, /Switch away from team\/checked-out first/); assert.equal(ngit('rev-parse', branch), tip);
-  ngit('worktree', 'remove', theirs);
+test('never under somebody: a comment on a branch they have checked out, or a branch checked out while it works, is refused and nothing is lost', async () => {
+  const w = g.works.create(codeJob('a1', 'Checked out')), branch = 'team/checked-out';
+  await ready(w.id);
+  const theirs = path.join(h.home, 'their-checkout'); git('worktree', 'add', '-q', theirs, branch); const tip = git('rev-parse', branch);
+  const r = await post(`/api/work/${w.id}/comment`, { note: 'Again.' });
+  assert.equal(r.status, 409); assert.match(r.error, /Switch away from team\/checked-out first/); assert.equal(git('rev-parse', branch), tip);
+  git('worktree', 'remove', theirs);
   // They check it out while a new attempt works: its commit is not published, and it is kept, with its worktree, under a ref.
-  const v = g.works.create(job('b2', 'Published late')), b2 = 'team/published-late';
+  const v = g.works.create(codeJob('b2', 'Published late')), b2 = 'team/published-late';
   for (let i = 0; i < 200 && !v.tree; i++) await new Promise((x) => setTimeout(x, 10));
-  const tree = v.tree.workTree, other = path.join(h.home, 'their-checkout-2'); ngit('worktree', 'add', '-q', other, b2); const base = ngit('rev-parse', b2);
+  const tree = v.tree.workTree, other = path.join(h.home, 'their-checkout-2'); git('worktree', 'add', '-q', other, b2); const base = git('rev-parse', b2);
   const end = (await ready(v.id)).data;
-  assert.equal(end.state, 'failed'); assert.match(end.error, /Switch away from team\/published-late first/); assert.equal(ngit('rev-parse', b2), base, 'their branch did not move');
+  assert.equal(end.state, 'failed'); assert.match(end.error, /Switch away from team\/published-late first/); assert.equal(git('rev-parse', b2), base, 'their branch did not move');
   const listed = (await (await fetch(url('/api/work'))).json()).find((x) => x.id === v.id).left, ref = listed.find((x) => x.startsWith('refs/team-recover/'));
-  assert.ok(fs.existsSync(tree), 'the worktree stays'); assert.ok(ref, JSON.stringify(listed)); assert.match(ngit('show', `${ref}:b2.md`), /Published late/, 'the finished commit is kept under a ref');
-  ngit('worktree', 'remove', other);
+  assert.ok(fs.existsSync(tree), 'the worktree stays'); assert.ok(ref, JSON.stringify(listed)); assert.match(git('show', `${ref}:day-view.js`), /onpointerdown/, 'the finished commit is kept under a ref');
+  git('worktree', 'remove', other);
+  untouched();
 });
 
-test('Save a copy of a Gemini code job: its patch file', async () => {
-  const r = await fetch(url('/api/work/w00000000aa/copy'));
-  assert.equal(r.status, 200); assert.match(r.headers.get('content-disposition'), /fix-drag\.patch/); assert.match(await r.text(), /^diff --git/);
+test('a Gemini code job from an earlier day shows its patch', async () => {
+  const w = (await (await fetch(url('/api/work'))).json()).find((x) => x.id === 'w00000000aa');
+  assert.match(w.diff, /^diff --git/);
 });
 
-test('a new reading keeps work that was started and not judged yet on the board', async () => {
-  const p = byKind('film'); await post(`/api/mission/${p.id}/plan`);
-  const { workId } = await post(`/api/mission/${p.id}/go`, {}); await ready(workId);
+test('a new reading keeps work that was started on the board, until it is stopped', async () => {
+  const p = byKind('film');
+  const { workId } = await post(`/api/mission/${p.id}/go`); await ready(workId);
   const again = (await events(await fetch(url('/api/scan?fresh=1')))).at(-1).data;
   assert.equal(again.missions.filter((m) => m.id === p.id && m.workId === workId).length, 1, 'still on the board, once');
   assert.equal(again.missions.filter((m) => m.quote.text === p.quote.text).length, 1, 'and not read again as a new one');
-  assert.equal((await post(`/api/mission/${p.id}/kill`)).ok, true, 'so it can still be killed');
+  assert.equal((await post(`/api/mission/${p.id}/stop`)).ok, true, 'so it can still be stopped');
 });
 
 test('a card started while a new reading runs is on the board that reading puts up', async () => {
-  const p = (await events(await fetch(url('/api/scan')))).at(-1).data.missions.find((m) => !m.workId);
-  await post(`/api/mission/${p.id}/plan`);
+  const p = (await post('/api/talk', { who: 'expert', text: 'write up what the groomers really said' })).find((e) => e.event === 'mission').data; // a card on the board, not started
   const res = await fetch(url('/api/scan?fresh=1')), reader = res.body.getReader(), dec = new TextDecoder();
   let text = '', started = null;
-  for (let r; !(r = await reader.read()).done;) { text += dec.decode(r.value, { stream: true }); if (!started && /event: reading\n/.test(text)) started = post(`/api/mission/${p.id}/go`, {}); }
+  for (let r; !(r = await reader.read()).done;) { text += dec.decode(r.value, { stream: true }); if (!started && /event: reading\n/.test(text)) started = post(`/api/mission/${p.id}/go`); }
   const { workId } = await started, done = [...text.matchAll(/event: (.*)\ndata: (.*)/g)].at(-1);
   assert.ok(workId, 'started from the old board while the new one was read');
   assert.equal(done[1], 'done'); assert.ok(JSON.parse(done[2]).missions.some((m) => m.id === p.id && m.workId === workId), 'and still on the board after it');
@@ -225,7 +214,7 @@ test('talking: an answer in their voice, and what they are asked to do is a miss
   assert.equal(m.quote.session, null, 'said here, so not in a chat'); assert.match(m.lands, /what-groomers-said\.md$/);
   assert.ok(!r.find((e) => e.event === 'delta').data.text.includes('MISSION'), 'the mission line is never spoken');
   const board = (await events(await fetch(url('/api/scan')))).at(-1).data.missions;
-  assert.ok(board.some((x) => x.id === m.id), 'on the board, to Kick off or Kill');
+  assert.ok(board.some((x) => x.id === m.id), 'on the board, to Go or Stop');
 });
 
 test('the viewer: their chats from the files, searched, each quote on the board opens at its own turn', async () => {

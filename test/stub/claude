@@ -38,7 +38,6 @@ async function read() {
 }
 async function plan() {
   for (const w of 'I will read day-view.js and change the drag. Then I check it with a thumb, not a mouse.\n'.split(/(?<= )/)) { delta(w); await wait(10); }
-  delta('QUESTIONS [{"text":"Which phone first?","options":["iPhone","Android","Both"]},{"text":"Keep the snap?","options":["Yes","No"]},{"text":"A third one?","options":["a","b"]},{"text":"Only one answer","options":["x"]}]\n');
   end('');
 }
 function talk() {
@@ -68,6 +67,6 @@ async function make() {
     fs.writeFileSync(file, body);
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: path.resolve(file) } }] } });
   }
-  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, commit: `Do ${title}`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], everyone: false })}`;
+  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, commit: `Do ${title}`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], everyone: false, suggest: ['Lead with the 9.6%.', 'lead with the 9.6%', 'Send it to margo@tubside.example first', 'This one is far too long to tap on', 'Shorter, for a phone', 'One more', 'And a fifth'] })}`;
   say(done); end(done);
 }

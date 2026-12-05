@@ -1,5 +1,6 @@
 // The game: the room, a board of missions from your own month, and the team that does them.
-// Board → Kick off or Kill → plan → work → delivered → Keep or Redo with a note. Tap anyone to talk; asking for work puts a card on the board.
+// Board → Go (the plan, then the work) or Stop → delivered, it lands in their folder on its own → Comment or Stop → Teach my AI.
+// Tap anyone to talk; asking for work puts a card on the board.
 import { createWorld } from './world/world.js';
 import { createLiveApi } from './ui/api-live.js';
 import { createRecordedApi } from './ui/api-recorded.js';
@@ -7,7 +8,7 @@ import { createStubApi } from './ui/api-stub.js';
 import { loadCopy, t } from './ui/copy.js';
 import { h, $, reduced, speech, cut, clock, num } from './ui/dom.js';
 import { PEOPLE, person } from './ui/people.js';
-import { button, speaker, plain, card, command, flash, engineChoice } from './ui/panels.js';
+import { button, speaker, plain, card, command, engineChoice } from './ui/panels.js';
 import { portrait, paint, logo } from './ui/portraits.js';
 import { renderWork, kindOf } from './ui/viewer.js';
 import { logbook } from './ui/logbook.js';
@@ -20,7 +21,7 @@ if (params.has('k')) try { sessionStorage.setItem('team.k', token); const p = ne
 const live = !!token && !params.has('sample');
 
 const S = { phase: 'open', engines: [], engine: null, sample: !live, hasRead: false, scan: {}, missions: new Map(), view: null };
-const open_ = ['new', 'planning', 'working', 'ready', 'failed'];
+const open_ = ['new', 'working', 'failed']; // still to do; delivered work is done once it has been seen
 let api, world, stopScan = () => {};
 const el = { log: $('#logbook'), hud: $('#hud'), engine: $('#engine'), status: $('#status'), board: $('#board'), panel: $('#panel'), viewer: $('#viewer'), toast: $('#toast'), room: $('#room') };
 const engineLabel = (id) => S.engines.find((e) => e.id === id)?.label || { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' }[id] || id || '';
@@ -154,7 +155,7 @@ async function restore() {
     const m = S.missions.get(w.missionId);
     if (!m || m.state !== 'new') continue;
     Object.assign(m, { workId: w.id, startedAt: +new Date(w.startedAt || w.madeAt) || Date.now() });
-    if (w.state === 'ready') Object.assign(m, { work: w, state: w.kept ? 'kept' : 'ready' });
+    if (w.state === 'ready') Object.assign(m, { work: w, state: 'ready', seen: true });
     else if (w.state === 'failed') Object.assign(m, { state: 'failed', error: w.error || '' });
     else { m.state = 'working'; follow(m); }
     if (m.state === 'working') busyWith(m); else world.setMood(m.who, 'idle');
@@ -163,10 +164,10 @@ async function restore() {
 }
 
 // ---------- 3. the board ----------
-const on = { kickoff, kill, see: openViewer, quote: (m) => openLog({ session: m.quote.session, turn: m.quote.turn }), again: (m) => (m.workId ? redo(m, '') : go(m, m.answers || {})) };
+const on = { go, stop, see: openViewer, quote: (m) => openLog({ session: m.quote.session, turn: m.quote.turn }), again: (m) => (m.workId ? comment(m, '') : go(m)) };
 function drawBoard() {
   const list = missions();
-  world.setBoard(list.map((m) => ({ id: m.id, who: m.who, state: m.state === 'kept' ? 'kept' : m.state === 'ready' ? 'ready' : m.state === 'working' ? 'working' : 'new' })));
+  world.setBoard(list.map((m) => ({ id: m.id, who: m.who, state: m.state === 'ready' ? (m.seen ? 'seen' : 'ready') : m.state === 'working' ? 'working' : 'new' })));
   const shown = S.phase !== 'open' && S.phase !== 'end' && list.length > 0;
   el.board.hidden = !shown;
   if (!shown) return world.view({ bottom: 0 });
@@ -187,9 +188,9 @@ const team = () => h('ul', { class: 'team', 'aria-label': t('board.team') }, PEO
   return h('li', {}, h('button', { type: 'button', class: 'mate', 'data-who': p.id, 'aria-label': t('talk.hint', { name: p.name }), onclick: () => meet(p.id) },
     portrait(p.id, busy ? 'working' : ''), h('span', { class: 'mate-name' }, p.name), busy && h('i', { class: 'mate-busy', 'aria-hidden': 'true' }, EMOJI[busy.deliverable?.kind])));
 }));
-// Somebody bringing work opens it; anybody else, a conversation.
+// Somebody bringing work they have not seen yet opens it; anybody else, a conversation.
 function meet(id) {
-  const m = missions().find((x) => x.who === id && x.state === 'ready');
+  const m = missions().find((x) => x.who === id && x.state === 'ready' && !x.seen);
   if (m) { close(); openViewer(m); } else if (S.view?.who !== id) { close(); talk(id); }
 }
 function showCard(m) {
@@ -200,44 +201,14 @@ function showCard(m) {
   c.classList.remove('lit'); void c.offsetWidth; c.classList.add('lit');
 }
 
-// ---------- 4. plan ----------
-/** A plan is one sentence (as the server cuts it; recordings too). */
-const short = (s) => (s.split(/(?<=[.?!]["”’)]?)\s+(?=["“‘(]?[A-Z])/)[0] || '').trim();
-
-function kickoff(m) {
-  m.state = 'planning';
-  const answers = {}; // no questions: kicking it off was the answer
-  // The plan opens with what should have happened, in their voice, so the card's why is not said twice.
-  const line = says(''), dots = h('span', { class: 'thinking', 'aria-hidden': true }, h('i'), h('i'), h('i'));
-  line.el.prepend(dots);
-  let planned = false;
-  const goBtn = button(t('plan.go'), () => go(m, answers), { kind: 'primary wide', 'data-main': true, disabled: true });
-  const ready = () => { goBtn.disabled = !planned; };
-  const stopPlan = api.plan(m.id, (event, d) => {
-    if (event === 'delta') { /* the plan shows once, whole: the server's one sentence on done */ }
-    else if (event === 'done') { // the server's one sentence, shown whole
-      dots.remove(); line.end(); planned = true; ready();
-      const plan = short(d.plan || d.text || '');
-      if (plan && plan.trim() !== line.text.trim()) { const f = speech(plan); line.el.replaceWith(f.el); f.finish(); }
-    }
-    else if (event === 'error' || event === 'broken') {
-      dots.remove(); line.append((line.text ? ' ' : '') + (d.message || d.error || t('plan.lost'))); line.end();
-      if (d.code !== 'recorded') goBtn.replaceWith(button(t('err.again'), () => { close(); kickoff(m); }, { kind: 'primary wide', 'data-main': true }));
-    }
-  });
-  world.setMood(m.who, 'idle');
-  world.approach(m.who);
-  open({ name: 'plan', onClose: () => { stopPlan(); if (m.state === 'planning') m.state = 'new'; } },
-    speaker({ who: m.who, onClose: close, cls: 'plan', body: [h('h3', { class: 'told' }, m.title), line.el], actions: goBtn }), { who: m.who, focus: null });
-}
-async function go(m, answers) {
-  m.answers = answers;
+// ---------- 4. go: the plan is the first thing they say, then the work ----------
+async function go(m) {
   close();
   Object.assign(m, { state: 'working', startedAt: Date.now(), line: '', error: null });
   busyWith(m);
   drawBoard();
   try {
-    const r = await api.go(m.id, answers);
+    const r = await api.go(m.id);
     m.workId = r.workId || r.id;
     follow(m);
   } catch (e) { fail(m, e); }
@@ -264,7 +235,7 @@ function talk(who) {
       else if (event === 'mission') {
         const m = d.mission || d;
         addMission(m);
-        const c = S.missions.get(m.id) && card(S.missions.get(m.id), { ...on, kill: (x) => { c.remove(); kill(x); } });
+        const c = S.missions.get(m.id) && card(S.missions.get(m.id), { ...on, stop: (x) => { c.remove(); stop(x); } });
         if (c) said.append(c);
       } else if (['done', 'error', 'broken'].includes(event)) {
         dots.remove();
@@ -274,7 +245,7 @@ function talk(who) {
       }
     });
   };
-  const mine = missions().filter((x) => x.who === who), doing = mine.find((x) => x.state === 'working'), next = mine.find((x) => x.state === 'new' || x.state === 'ready');
+  const mine = missions().filter((x) => x.who === who), doing = mine.find((x) => x.state === 'working'), next = mine.find((x) => x.state === 'new');
   const words = !api.recorded && h('div', { class: 'words', 'aria-label': p.role }, (p.words || []).map((w) => h('button', { type: 'button', class: 'word', onclick: () => { box.value = box.value.trim() ? `${box.value.trim()} ${w}` : `${w}: `; box.focus(); } }, w)));
   const now_ = h('dl', { class: 'now' }, doing && [h('dt', {}, t('talk.now')), h('dd', {}, doing.title)],
     h('dt', {}, t('talk.next')), h('dd', {}, next ? next.title : t('talk.free')));
@@ -289,7 +260,13 @@ function follow(m, after = 0) {
   m.stopEvents = api.events(m.workId, (event, d) => {
     if (S.missions.get(m.id) !== m || m.state !== 'working') return;
     if (event === 'status' && d.state === 'failed') return fail(m, d);
-    if (event === 'say' && d.text) {
+    if (event === 'plan' && d.text) { // the plan: their first line, and it stays a while, so they hear it and can still Stop
+      m.line = d.text; m.planUntil = Date.now() + 6000;
+      const n = $(`[data-mission="${CSS.escape(m.id)}"] .live`, el.board);
+      if (n) n.lastChild.textContent = d.text;
+      said = Date.now() + 3500; world.say(m.who, d.text, { ms: 6000 });
+    } else if (event === 'say' && d.text) {
+      if (Date.now() < (m.planUntil || 0)) return;
       m.line = d.text;
       const n = $(`[data-mission="${CSS.escape(m.id)}"] .live`, el.board);
       if (n) n.lastChild.textContent = d.text; // only the line changes, so nothing under the keyboard moves
@@ -320,63 +297,55 @@ async function delivered(m, work) {
 function openViewer(m) {
   const w = m.work;
   if (!w) return;
+  m.seen = true;
   world.focus(null);
-  const p = person(m.who), landed = w.landed || {};
-  const where = landed.where || w.lands || m.lands;
-  const foot = h('footer', { class: 'view-foot' });
-  const main = () => foot.replaceChildren(
+  const landed = w.landed || {};
+  // What they see is a file they can open, or a prototype to try. Branches and folders are only in the title.
+  const names = landed.file ? [landed.file] : (landed.files || []).map((f) => f.file);
+  const where = [landed.where || w.lands || m.lands, landed.diffStat].filter(Boolean).join('\n');
+  const fixed = api.recorded ? api.redoNote(m.workId) : null; // a recording can only send the comment really sent
+  const tips = api.recorded ? (fixed ? [fixed] : []) : (w.suggest || []).slice(0, 3);
+  const box = h('textarea', { rows: '1', maxlength: '600', placeholder: t('redo.hint'), 'aria-label': t('redo.hint'), disabled: api.recorded });
+  const send = (note) => comment(m, note);
+  const say = api.recorded && !fixed ? h('p', { class: 'small' }, t('rec.none')) : h('form', { class: 'comment', onsubmit: (e) => { e.preventDefault(); const note = box.value.trim(); if (!note) return box.focus(); send(note); } },
+    tips.length ? h('div', { class: 'words suggest' }, tips.map((x) => h('button', { type: 'button', class: 'word', onclick: () => send(x) }, x))) : null,
+    h('div', { class: 'comment-row' }, box, h('button', { type: 'submit', class: 'btn primary', disabled: api.recorded }, h('span', {}, t('view.comment')))),
+    h('p', { class: 'small' }, t(fixed ? 'rec.note' : 'redo.remember')));
+  const foot = h('footer', { class: 'view-foot' },
     h('div', { class: 'view-says' }, portrait(m.who, 'proud'), h('div', {},
       w.summary && h('p', {}, w.summary),
       w.rulesUsed?.length ? h('p', { class: 'remembered' }, t('view.remembered', { rule: w.rulesUsed.map((r) => r.text || r).join(' · ') })) : null,
-      where && h('p', { class: 'landed' }, h('span', {}, t('view.landed.' + (landed.kind || 'file'))), ' ', h('code', {}, where)),
-      landed.diffStat && h('pre', { class: 'stat' }, landed.diffStat),
+      names.length ? h('p', { class: 'landed' }, h('code', { title: where }, names.join(', '))) : null,
       w.left?.length && h('p', { class: 'landed small' }, h('span', {}, t('view.left')), ' ', h('code', {}, w.left.join(', '))),
       api.realSeconds?.(m.workId) && h('p', { class: 'small' }, t('rec.speed', { time: clock(api.realSeconds(m.workId)) })))),
-    h('div', { class: 'view-actions' },
-      m.state === 'kept' ? h('p', { class: 'done' }, t('card.kept')) : button(t('view.keep'), () => keep(m), { kind: 'primary', ic: 'keep', 'data-main': true }),
-      landed.kind === 'local' && api.copyUrl && h('a', { class: 'btn', href: api.copyUrl(m.workId), download: '', title: t('view.save.hint'), onclick: (e) => flash(e.currentTarget, t('view.saved')) }, h('span', {}, t('view.save'))),
-      button(t('view.redo'), noteSheet, { ic: 'redo' })));
-  const noteSheet = () => {
-    const fixed = api.recorded ? api.redoNote(m.workId) : null;
-    if (api.recorded && !fixed) return foot.replaceChildren(h('div', { class: 'view-sheet' }, h('p', {}, t('rec.none')), button(t('back'), main, { 'data-main': true })));
-    const box = h('textarea', { rows: '2', maxlength: '600', placeholder: t('redo.hint'), 'aria-label': t('redo.hint'), readOnly: !!fixed }, fixed || '');
-    foot.replaceChildren(h('form', { class: 'view-sheet', onsubmit: (e) => { e.preventDefault(); const note = box.value.trim(); if (!note) return box.focus(); redo(m, note); } },
-      box, h('div', { class: 'back-row' }, h('p', { class: 'small' }, t(fixed ? 'rec.note' : 'redo.remember', { name: p.name })),
-        button(t('back'), main), h('button', { type: 'submit', class: 'btn primary' }, h('span', {}, t('redo.send'))))));
-    box.focus();
-  };
-  main();
-  open({ name: 'viewer' }, h('section', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
+    h('div', { class: 'view-actions' }, button(t('card.stop'), () => { close(); stop(m); }, { kind: 'small' })),
+    say);
+  open({ name: 'viewer', onClose: boardEmpty }, h('section', { class: 'viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': m.title },
     h('header', { class: 'view-head' }, h('div', {}, h('h2', {}, m.title), w.version > 1 && h('p', { class: 'small tnum' }, t('view.version', { n: num(w.version) }))),
       button(t('view.close'), close, { kind: 'small', ic: 'close' })),
-    h('div', { class: 'stage' }, renderWork({ ...w, kind: w.kind || m.deliverable?.kind })), foot), { full: true });
+    h('div', { class: 'stage' }, renderWork({ ...w, kind: w.kind || m.deliverable?.kind })), foot), { full: true, focus: '.word, textarea' });
 }
-async function keep(m) {
-  close();
-  Object.assign(m, { state: 'kept' });
-  m.work.kept = true;
-  world.setMood(m.who, 'proud');
-  drawBoard();
-  try { const r = await api.keep(m.workId); if (r?.landed) m.work.landed = r.landed; } catch (e) { toast(e.message); }
-  setTimeout(() => world.setMood(m.who, 'idle'), 3500);
-  boardEmpty();
-}
-async function redo(m, note) {
+// Comment: what they say becomes the redo note and a rule this teammate keeps. The new version lands too.
+async function comment(m, note) {
   close();
   const after = m.work?.version || 0;
-  Object.assign(m, { state: 'working', startedAt: Date.now(), line: '' });
+  Object.assign(m, { state: 'working', startedAt: Date.now(), line: '', seen: false });
   busyWith(m);
   drawBoard();
-  try { const r = await api.redo(m.workId, note); m.workId = r?.workId || r?.id || m.workId; follow(m, after); }
+  try { const r = await api.comment(m.workId, note); m.workId = r?.workId || r?.id || m.workId; follow(m, after); }
   catch (e) { Object.assign(m, { state: m.work ? 'ready' : 'failed' }); world.setMood(m.who, 'idle'); drawBoard(); toast(e.message); }
 }
-// Killing is focus: it leaves the board for good, and so do its branch and files.
-async function kill(m) {
+// Stop is focus: the card leaves the board for good. Nothing the game made is deleted; the toast says where it is.
+async function stop(m) {
   m.stopEvents?.();
   S.missions.delete(m.id);
   world.setMood(m.who, 'idle');
   drawBoard();
-  try { const r = await (m.workId ? api.killWork(m.workId) : api.kill(m.id)); if (r?.left?.length) toast(t('kill.left', { where: r.left.join(', ') }), 6000); } catch (e) { S.missions.set(m.id, m); drawBoard(); toast(e.message); return; } // refused: it stays
+  try {
+    const r = await api.stop(m.id);
+    const where = (r?.left || []).filter((x) => !x.includes('.ambition-team')); // their folders first; the team's own only when that is all there is
+    if (r?.left?.length) toast((where.length ? where : r.left).join(', '), 6000);
+  } catch (e) { S.missions.set(m.id, m); drawBoard(); toast(e.message); return; } // refused: it stays
   boardEmpty();
 }
 const boardEmpty = () => S.scan.over && !missions().some((m) => open_.includes(m.state)) && setTimeout(() => !S.view && ending(), 1200);

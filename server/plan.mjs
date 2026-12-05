@@ -1,4 +1,4 @@
-// The plan: one sentence in the teammate's voice and at most one question with answers to tap, before any work starts.
+// The plan: one sentence in the teammate's voice, said as the first line of the work when they press Go.
 // The quick model, with the project folder read for it (read only, same fences: no hidden files, no secrets, redacted).
 import { run } from './engines.mjs';
 import { fill, dayOf } from './prompts.mjs';
@@ -10,12 +10,6 @@ import { THING } from './cast.mjs';
 
 /** One sentence. */
 export const oneSentence = (s) => (speech(s, 600).split(/(?<=[.?!]["”’)]?)\s+(?=["“‘(]?[A-Z])/)[0] || '').trim(); // one sentence: what they will make
-
-/** At most two questions, each with two or three short answers. Anything else is dropped. */
-export function checkQuestions(raw) {
-  return (Array.isArray(raw) ? raw : []).map((q) => ({ text: speech(q?.text, 120), options: [...new Set((Array.isArray(q?.options) ? q.options : []).map((o) => speech(o, 48)).filter(Boolean))].slice(0, 3) }))
-    .filter((q) => q.text && q.options.length >= 2).slice(0, 1).map((q, i) => ({ id: `q${i + 1}`, ...q }));
-}
 
 /**
  * Speech, then a line that starts with `mark` and carries JSON. Passes the speech through as it arrives and holds back
@@ -35,12 +29,6 @@ export function markedStream(mark, onText) {
     },
   };
 }
-/** The plan as it arrives, without the QUESTIONS line. */
-export function planStream(onText) {
-  const s = markedStream('QUESTIONS', onText);
-  return { push: s.push, end() { const { said, json } = s.end(); return { plan: oneSentence(said), questions: checkQuestions(json) }; } };
-}
-
 /** The folder as the plan sees it: names, and the text of the files that bear on the mission. */
 export function folderFor(m, max = 40000) {
   if (!m.project.path) return 'none';
@@ -48,15 +36,22 @@ export function folderFor(m, max = 40000) {
   return `Files: ${names.join(', ') || 'none'}\n\n${pack}`;
 }
 
-export async function makePlan({ engine, cwd, cast, store, asks, mission: m, made = 'none', now, firstName, signal, onDelta }) {
+export async function makePlan({ engine, cwd, cast, store, asks, mission: m, made = 'none', now, firstName, signal }) {
   const p = cast.person(m.who), rec = await recordsOf(m, { asks, narrow: true }); // the cited turns and their neighbours, not the whole chat the check reads
   const { system, prompt } = fill(cast.prompt('plan'), {
     firstName: firstName ?? 'the player', today: dayOf(now),
     mission: [`${m.title}`, `Why: ${m.why}`, `Their words (${dayOf(m.quote.t)}, ${m.quote.project}): "${m.quote.text}"`, `You hand over: ${THING[m.deliverable.kind]}${m.deliverable.file ? `, ${m.deliverable.file}` : ''}`, `It lands: ${m.lands}`, `Brief: ${m.brief}`].join('\n'),
     records: rec.text, made, rules: store.rules(m.who).map((r, i) => `${i + 1}. ${r.text}`).join('\n') || 'none yet', files: redact(folderFor(m)),
   }, { before: p.body });
-  const s = planStream(onDelta);
-  await run({ id: engine, job: 'talk', system, prompt, cwd, onText: s.push, signal, timeoutMs: 90000 });
-  const out = s.end();
-  return { plan: out.plan || squash(`${m.title}.`), questions: out.questions };
+  let said = '';
+  await run({ id: engine, job: 'talk', system, prompt, cwd, onText: (d) => { said += d; }, signal, timeoutMs: 90000 });
+  return planLine(said, squash(`${m.title}.`));
+}
+/**
+ * The plan as it is shown and goes into the brief: redacted as it came, then cut to one sentence, then checked again (a lost
+ * backtick or quote can show a secret the first pass did not see). One the second pass still touches is not said at all.
+ */
+export function planLine(raw, fallback) {
+  const line = oneSentence(redact(raw));
+  return line && redact(line) === line ? line : redact(fallback); // the title is redacted too
 }

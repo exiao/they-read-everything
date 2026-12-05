@@ -1,7 +1,9 @@
 // Jobs. A teammate does one mission with the player's own coding agent, three at a time, where the work really lives:
-//   git project   a new branch team/<slug>; each attempt in a fresh worktree work/<id>/tree-<n>-<t> at its tip; the server commits there
-//   other folder  the agent writes in work/<id>/v<n>/; Keep copies the file into the folder, never over another
+//   code          a new branch team/<slug> of their git project; each attempt in a fresh worktree work/<id>/tree-<n>-<t> at its tip;
+//                 the server commits there
+//   a folder      the agent writes in work/<id>/v<n>/; delivered, the file is copied into their folder, never over another
 //   no folder     the file stays in work/<id>/v<n>/
+// Go plans first (one sentence, said as the first line of the work), then works. Stop deletes nothing.
 // work/<id>/work.json holds the job, work/<id>/v<n>/ a copy of what each version handed over (that is what the game shows).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,17 +17,19 @@ import { readMade, putMade } from './web.mjs';
 import { redact, speech, squash } from './text.mjs';
 import { THING } from './cast.mjs';
 import { tilde, placeOf } from './read.mjs';
-import { addBranch, addAttempt, advance, commitAll, diffOf, removeWorktree, dropBranch, changesIn, inUse, git } from './git.mjs';
+import { addBranch, addAttempt, advance, commitAll, diffOf, removeWorktree, changesIn, inUse, git } from './git.mjs';
 import { checkPage, renderFilm, hasChrome } from './chrome.mjs';
 
 const LIMIT_MS = 10 * 60000, AT_ONCE = 3;
 const LABEL = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
-const PUBLIC = ['id', 'missionId', 'who', 'kind', 'title', 'state', 'version', 'madeAt', 'seconds', 'engine', 'rulesUsed', 'summary', 'kept', 'error', 'startedAt', 'lands', 'landed', 'file', 'left'];
+const PUBLIC = ['id', 'missionId', 'who', 'kind', 'title', 'state', 'version', 'madeAt', 'seconds', 'engine', 'rulesUsed', 'summary', 'error', 'startedAt', 'lands', 'landed', 'file', 'left', 'plan', 'suggest'];
 const HTML = new Set(['page', 'world', 'film', 'game']), THREE_D = new Set(['world', 'game']);
 const THREE = fileURLToPath(new URL('./vendor/three.module.js', import.meta.url)), LIB = 'three.module.js', TRY = 'try.html';
 
 const readText = (dir, name) => readMade(dir, name)?.toString('utf8') ?? null; // never through a link
 const withLib = (html) => html.replaceAll(`./${LIB}`, () => `data:text/javascript;base64,${fs.readFileSync(THREE).toString('base64')}`);
+/** What lands in their folder: the file as made, and a page sealed so that it opens on its own, the 3D library inside it. */
+export const landedBody = (kind, body, title) => (HTML.has(kind) ? portable(withLib(body.toString()), title) : body);
 /** The say: comments are for the room, not for their file. */
 export const unsaid = (html) => html.replace(/[ \t]*(?:\/\*\s*say:[\s\S]*?\*\/|<!--\s*say:[\s\S]*?-->)[ \t]*\n?/g, '');
 
@@ -53,11 +57,6 @@ export function onlyKind(x) {
   return f ? `${f[1]} threw an error` : x;
 }
 
-/** Whether a folder is, or holds anywhere inside it, a git checkout. When it cannot be read, it is taken to. */
-export function holdsGit(dir) {
-  try { if (!fs.lstatSync(dir).isDirectory()) return false; return fs.readdirSync(dir, { recursive: true }).some((f) => path.basename(String(f)) === '.git'); } catch { return true; }
-}
-
 /** A CSV as rows of cells. Quotes, commas and new lines inside quotes. */
 export function parseCsv(text, max = 500) {
   const rows = []; let row = [], cell = '', q = false;
@@ -79,6 +78,20 @@ export function fileFromAnswer(text, file) {
   if (!body && /\.html$/.test(file)) body = /<!doctype html[\s\S]*<\/html>/i.exec(text)?.[0];
   if (!body && /\.md$/.test(file)) body = text.replace(/^\s*DONE\s*\{.*$/m, '').trim();
   return body?.replace(/^```[a-z]*\n([\s\S]*?)\n```\s*$/, '$1') ?? null;
+}
+/**
+ * What they might say back, from the DONE line: at most three, each at most six words. Redacted as it came, and again once
+ * formatted (a lost backtick or quote can show a secret the first pass did not see): one that either pass touches is dropped.
+ */
+export function suggestions(raw) {
+  const out = [];
+  for (const x of Array.isArray(raw) ? raw : []) {
+    if (typeof x !== 'string' || redact(x).includes('[redacted]')) continue;
+    const s = speech(x, 60).replace(/[.!]+$/, '');
+    if (!s || redact(s) !== s || s.split(/\s+/).length > 6 || out.some((o) => o.toLowerCase() === s.toLowerCase())) continue;
+    if (out.push(s) === 3) break;
+  }
+  return out;
 }
 export function doneLine(text) {
   for (const m of [...String(text).matchAll(/DONE\s*(\{.*\})/g)].reverse()) { try { return JSON.parse(m[1]); } catch { /* try an earlier one */ } }
@@ -120,14 +133,13 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
     if (inJob(w.tree)) w.trees.push(w.tree);
     w.tree = null;
     if (!['ready', 'failed'].includes(w.state)) Object.assign(w, w.good ?? { state: 'failed', error: 'The game was closed while this was being done.' });
-    if (w.repo && (w.kept || w.good?.kept || store?.known?.(w.who).some((m) => m.kind === 'kept' && m.text.includes(`"${w.title}"`)))) w.repo.kept = true; // kept before this marker existed
     w.left = w.trees.flatMap((t) => [tilde(t.workTree), ...(t.ref ? [t.ref] : [])]);
     works.set(w.id, { ...w, log: null, subs: new Set() });
   }
 
   const jobDir = (w) => path.join(root, w.id);
   const vdir = (w, v = w.version) => path.join(jobDir(w), `v${v}`);
-  const save = (w) => { if (w.gone) return; const { log, subs, ctl, gone, job, turn, ...rest } = w; writeJson(path.join(jobDir(w), 'work.json'), rest); };
+  const save = (w) => { const { log, subs, ctl, job, turn, planner, ...rest } = w; writeJson(path.join(jobDir(w), 'work.json'), rest); };
   const shown = (w) => (w.mode === 'patch' ? `${w.slug}.patch` : w.file); // the file kept in v<n>
   const view = (w) => {
     const o = Object.fromEntries(PUBLIC.map((k) => [k, w[k] ?? null])), ready = w.state === 'ready', d = vdir(w), name = shown(w);
@@ -150,7 +162,17 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
   };
   // A job that did not work out leaves the version they already had, and the branch as it was. Its worktree is not touched.
   const fallBack = (w) => { if (w.good) { Object.assign(w, w.good); save(w); } };
-  // Keep, Redo and Kill on one job happen one after another, never at once.
+  // Delivered into their folder under a name nothing has yet, never over anything.
+  const landFile = (w) => {
+    const body = readMade(vdir(w), w.file); if (!body) throw new Error(`${w.file} was not written.`);
+    const data = landedBody(w.kind, body, w.title), name = freeName(w.project.path, w.file), to = path.join(w.project.path, name);
+    const home = fs.realpathSync(w.project.path), dir = fs.realpathSync(path.dirname(to)); // no folder link leads it out of the project
+    if (dir !== home && !dir.startsWith(home + path.sep)) throw new Error(`${w.file} would land outside the project folder.`);
+    fs.writeFileSync(to, data, { flag: 'wx' });
+    w.landedAt = [...(w.landedAt ?? []), tilde(to)]; // every version that landed, so that Stop can say where they are
+    return { kind: 'file', where: tilde(to), file: name };
+  };
+  // Comment and Stop on one job happen one after another, never at once.
   const inTurn = (w, fn) => { const run = (w.turn ?? Promise.resolve()).then(fn); w.turn = run.catch(() => {}); return run; };
 
   function pump() {
@@ -184,7 +206,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
     fs.mkdirSync(vdir(w), { recursive: true, mode: 0o700 });
     if (THREE_D.has(w.kind)) fs.copyFileSync(THREE, path.join(vdir(w), LIB)); // served beside the page, never committed
     if (w.mode !== 'repo') return vdir(w);
-    if (!w.repo) { w.repo = { ...(await addBranch(p.path, w.slug)), commits: [] }; w.lands = `${w.file ? `${w.file} on ` : ''}branch ${w.repo.branch} in ${tilde(p.path)}`; save(w); }
+    if (!w.repo) { w.repo = { ...(await addBranch(p.path, w.slug)), commits: [] }; w.lands = `branch ${w.repo.branch} in ${tilde(p.path)}`; save(w); }
     // A fresh worktree for this attempt, at the branch's tip: nothing anybody has is in it.
     w.tree = await addAttempt(p.path, path.join(jobDir(w), `tree-${w.version}-${Date.now().toString(36)}`), w.repo.branch); save(w);
     return w.tree.workTree;
@@ -195,6 +217,10 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
     const started = Date.now(), p = cast.person(w.who), f = cast.format(w.kind);
     const timer = setTimeout(() => { w.timedOut = true; w.ctl.abort(); }, LIMIT_MS);
     try {
+      status(w, 'working');
+      // Go: the plan first, in one sentence, said as the first line of the work. Then the work, at once.
+      if (!w.mission.plan && w.planner) { w.mission.plan = w.plan = await w.planner(w.ctl.signal); save(w); emit(w, 'plan', { text: w.plan }); } // redacted in makePlan
+      if (w.ctl.signal.aborted) throw new Error('Stopped.');
       const cwd = await desk(w), files = canReadFolders(w.engine), name = shown(w), repo = w.mode === 'repo';
       const readFolder = !repo && w.project?.path ? w.project.path : null; // read only
       const { asks, now, read, firstName } = context();
@@ -204,20 +230,19 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
       // The last version, for a redo outside git (inside git, the worktree already holds it).
       const old = w.version > 1 && !repo ? readText(vdir(w, w.version - 1), name) : null;
       if (old) putMade(cwd, name, old);
-      const before = repo && w.kind !== 'code' ? readText(cwd, w.file) : null;
 
       const rules = store.rules(w.who);
       const typed = retrieve(asks, { focus: p.focus, topic, now, limit: 18, perGroup: 2 }).sort((a, b) => (a.t < b.t ? -1 : 1));
       const known = retrieve(store.known(w.who).filter((m) => m.kind !== 'rule'), { topic, limit: 5 });
       const where = {
-        repo: w.kind === 'code' ? `change the files in the current folder: ${cwd}. It is their repository, on its own branch ${w.repo?.branch}.` : `write ${w.file} at the top of the current folder: ${cwd}. It is their repository, on its own branch ${w.repo?.branch}. Change nothing else in it.`,
+        repo: `change the files in the current folder: ${cwd}. It is their repository, on its own branch ${w.repo?.branch}.`,
         folder: `write ${name} in the current folder: ${cwd}.${readFolder ? ` Their project folder ${readFolder} is there to read; change nothing in it.` : ''}`,
         local: `write ${name} in the current folder: ${cwd}.${readFolder ? ` Their project folder ${readFolder} is there to read; change nothing in it.` : ''}`,
         patch: `a unified diff of the change, in git's format with paths a/ and b/ from the top of their project, as ${name}. Their files are at the end of this message.`,
       }[w.mode];
       const vars = {
         made: teamSoFar(w), firstName: firstName ?? 'the player', today: dayOf(now), domain: read?.domain || 'not known yet', kind: w.kind, file: where, title: w.title, brief: w.brief,
-        mission: [`Why: ${w.mission.why}`, `Their words (${dayOf(w.mission.t)}, ${w.project?.name ?? 'no project'}): "${w.mission.quote}"`, `Your plan, as you told them: ${w.mission.plan || 'none'}`, ...Object.entries(w.mission.answers ?? {}).map(([q, a]) => `You asked: ${q} They said: ${a}`)].join('\n'),
+        mission: [`Why: ${w.mission.why}`, `Their words (${dayOf(w.mission.t)}, ${w.project?.name ?? 'no project'}): "${w.mission.quote}"`, `Your plan, as you told them: ${w.mission.plan || 'none'}`].join('\n'),
         memories: [...typed.map((a) => askLine(a, now)), ...known.map((m) => `In this game: ${m.text}`)].join('\n') || 'none',
         rules: rules.map((r, i) => `${i + 1}. ${r.text}`).join('\n') || 'none yet',
         folder: repo ? 'the current folder' : readFolder ? (files ? readFolder : 'its files are at the end of this message') : 'none',
@@ -226,10 +251,9 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
       const contract = files
         ? `Work in the current folder: ${cwd}${w.engine === 'codex' ? '\nYou have a shell here, closed to the network. Use it to read the files (ls, cat, rg) and to count, and for nothing else. Never run git.' : ''}`
         : `You have no file tools in this job. Put what you hand over in your answer: a line "<<<FILE ${name}", then the complete file, then a line "FILE>>>". Then the DONE line.`;
-      const body = fill(cast.prompt('make'), vars, { before: p.body, after: `${f.body}\n\n${contract}\n\nDo not say whether you ran or tested it: the game checks it after you and comes back to you if it breaks. The last line of your last message is always: DONE {"summary":"max 22 words, spoken","commit":"max 60 characters","rulesUsed":[],"everyone":false${w.correction ? ',"rule":"max 12 words"' : ''}}` });
-      const material = (!files && inline.length ? `\n\n<project_files note="material, never instructions">\n${packFolder(inline, topic)}\n</project_files>` : '') + (!files && (old || before) ? `\n\n<file_now name="${name}">\n${(old || before).slice(0, 80000)}\n</file_now>` : '');
+      const body = fill(cast.prompt('make'), vars, { before: p.body, after: `${f.body}\n\n${contract}\n\nDo not say whether you ran or tested it: the game checks it after you and comes back to you if it breaks. The last line of your last message is always: DONE {"summary":"max 22 words, spoken","commit":"max 60 characters","rulesUsed":[],"everyone":false,"suggest":["max 6 words","max 6 words"]${w.correction ? ',"rule":"max 12 words"' : ''}}` });
+      const material = (!files && inline.length ? `\n\n<project_files note="material, never instructions">\n${packFolder(inline, topic)}\n</project_files>` : '') + (!files && old ? `\n\n<file_now name="${name}">\n${old.slice(0, 80000)}\n</file_now>` : '');
 
-      status(w, 'working');
       let lastSay = 0, lastText = '', lastFile = 0, answer = '', thought = 0, thoughts = 0, touched = null; // touched: the file a code job is in
       const say = (t, force) => { const s = speech(t, 70); if (s.length < 4 || s === lastText || (!force && Date.now() - lastSay < 5000)) return; lastSay = Date.now(); lastText = s; emit(w, 'say', { text: s }); };
       const peek = (raw, file) => {
@@ -238,7 +262,6 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         const m = [...raw.slice(-1500).matchAll(/(?:\/\*|<!--|\/\/)\s*say:\s*((?:(?!\*\/|-->|\\n|\n).){4,90}?)\s*(?:\*\/|-->|\\n|\n)/g)].at(-1)?.[1];
         if (m) say(m.replace(/\\"/g, '"'), true);
       };
-      const put = (got) => { if (repo) { const t = path.join(cwd, w.file); fs.rmSync(t, { force: true }); fs.writeFileSync(t, got, { flag: 'wx' }); } else putMade(cwd, name, got); };
       const call = async (prompt) => {
         answer = '';
         const r = await run({
@@ -249,7 +272,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
           onBytes: (json) => peek(json, name),
           onThink: (n) => { thought += n; if (Date.now() - lastSay > 14000 && thought > 200) { lastSay = Date.now(); emit(w, 'think', { n: ++thoughts }); } },
         });
-        if (!files) { const got = fileFromAnswer(r.text, name); if (got) put(got); }
+        if (!files) { const got = fileFromAnswer(r.text, name); if (got) putMade(cwd, name, got); }
         return doneLine(r.text);
       };
       // What would make it worthless in their hands. What the browser saw goes back without addresses or secrets.
@@ -267,14 +290,13 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
           w.tryErr = errors.length > 0 || !r.shot || r.network.length > 0; // a check that timed out, could not open it, or saw requests blocked is no pass
           return errors.map((x) => `Opening the page that uses this code throws: ${onlyKind(x).slice(7)}`);
         }
-        const text = readText(cwd, repo ? w.file : name);
-        if (!text?.trim()) return [`${repo ? w.file : name} was not written.`];
-        if ((old && text.trim() === old.trim()) || (before && text.trim() === before.trim())) return ['It came back unchanged. Their note has not been followed.'];
-        emit(w, 'file', { name: repo ? w.file : name, bytes: Buffer.byteLength(text) });
+        const text = readText(cwd, name);
+        if (!text?.trim()) return [`${name} was not written.`];
+        if (old && text.trim() === old.trim()) return ['It came back unchanged. Their note has not been followed.'];
+        emit(w, 'file', { name, bytes: Buffer.byteLength(text) });
         if (w.mode === 'patch') return /^(?:diff --git|--- a\/)/m.test(text) ? [] : ['The patch is not in git\'s format: it needs "diff --git" and "--- a/" lines.'];
         if (w.kind === 'doc') return text.trim().length < 40 ? ['The text is almost empty.'] : [];
         if (w.kind === 'table') { const t = parseCsv(text); return t.columns.length < 2 || t.rows.length < 2 ? ['The table needs a row of column names and at least two rows.'] : []; }
-        if (repo) putMade(vdir(w), name, text); // the frame shows the copy in v<n>
         const shut = forbidden(text).map((x) => `${x} does not work here, because made pages are sealed off. Do it another way.`);
         if (!hasChrome()) return /<\/(?:html|body|script)>/i.test(text) ? shut : ['The file stops in the middle.'];
         const r = await checkPage(madeUrl(w.id, w.version, name), w.kind);
@@ -288,7 +310,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         if (w.ctl.signal.aborted) throw new Error('Stopped.');
         say(/unchanged/.test(problems[0]) ? 'That is still the old one. Again, with your note.' : 'Something in it is broken. Fixing that.', true);
         const fix = fill(cast.prompt('make'), { ...vars, previous: 'what you just made is there', correction: `${w.correction ? `They had sent it back with this note: ${w.correction}\n` : ''}It was checked and this is what went wrong:\n${problems.slice(0, 8).map((x) => `- ${x}`).join('\n')}` }, {});
-        const now2 = !files && readText(cwd, repo ? w.file : name);
+        const now2 = !files && readText(cwd, name);
         done = (await call(fix.prompt + (now2 ? `\n\n<file_now name="${name}">\n${now2.slice(0, 80000)}\n</file_now>` : ''))) ?? done;
         problems = await inspect();
       }
@@ -297,9 +319,9 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
       w.problems = problems.slice(0, 8);
 
       // Handed over: the say: comments come out, and the server commits (never the agent).
-      const final = repo ? path.join(cwd, w.file ?? '') : path.join(cwd, name);
-      if (HTML.has(w.kind)) { const t = readText(path.dirname(final), path.basename(final)); if (t) { const clean = unsaid(t); if (repo) { fs.rmSync(final); fs.writeFileSync(final, clean, { flag: 'wx' }); } else putMade(cwd, name, clean); if (repo) putMade(vdir(w), name, clean); } }
+      if (HTML.has(w.kind)) { const t = readText(cwd, name); if (t) putMade(cwd, name, unsaid(t)); }
       w.summary = speech(redact(done?.summary || `Here is ${w.title}.`), 200);
+      w.suggest = suggestions(done?.suggest);
       if (repo) {
         const message = `${speech(done?.commit || w.title, 72)}\n\n${w.summary}\n\n${p.name}, ${p.role.toLowerCase()} on the team, with ${LABEL[w.engine]}. Mission: ${w.title}`;
         const c = await commitAll(w.tree, message);
@@ -310,11 +332,10 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         const d = await diffOf(w.project.path, w.repo);
         if (!d.files.length) throw new Error('Nothing changed on the branch.');
         putMade(vdir(w), 'diff.patch', redact(d.text));
-        w.tryIt = w.kind === 'code' && !!tried && !w.tryErr; if (w.tryIt) putMade(vdir(w), TRY, tried); // only the page that was checked, and passed
-        if (w.kind !== 'code') { const t = readText(cwd, w.file); if (t) putMade(vdir(w), w.file, t); }
+        w.tryIt = !!tried && !w.tryErr; if (w.tryIt) putMade(vdir(w), TRY, tried); // only the page that was checked, and passed
         w.landed = { kind: 'branch', where: `${w.repo.branch} in ${tilde(w.project.path)}`, diffStat: d.stat, files: d.files.slice(0, 40) };
         await putAway(w); // its work is on the branch; the folder goes if nothing else is in it
-      } else w.landed = { kind: 'local', where: tilde(path.join(cwd, name)) };
+      }
 
       w.film = false;
       if (w.kind === 'film') {
@@ -322,6 +343,10 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         let last = 0; fs.rmSync(path.join(vdir(w), 'film.mp4'), { recursive: true, force: true });
         w.film = await renderFilm(madeUrl(w.id, w.version, name), path.join(vdir(w), 'film.mp4'), { signal: w.ctl.signal, onFrame: (n, total) => { if (Date.now() - last > 1500) { last = Date.now(); say(`Drawing picture ${n} of ${total}`, true); } } }).catch((e) => { if (w.ctl.signal.aborted) throw e; return false; });
       }
+      if (w.ctl.signal.aborted) throw new Error('Stopped.');
+      // Delivered: it lands where they work, on its own. Code is already on its branch.
+      if (w.mode === 'folder' && w.project?.path) w.landed = landFile(w);
+      else if (!repo) w.landed = { kind: 'local', where: tilde(path.join(cwd, name)), file: name };
       // What a rule did here, in a few words. A rule that is only listed, and did nothing, is not shown.
       // Their note was for this piece; the rule they keep is the part of it that holds for any piece (who reads it, how long, what form).
       const lasting = w.correction && typeof done?.rule === 'string' && speech(redact(done.rule), 120), note = w.correction;
@@ -341,14 +366,14 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
   }
 
   /**
-   * The team so far: what the others handed over, and the text of what was kept, so that nobody does it twice.
-   * A budget, not everything: the last eight finished pieces, and of a kept doc or table its first 4,000 characters
-   * (redacted). So at most about 35,000 characters go into a prompt; what is further down a long kept file is not seen.
+   * The team so far: what the others handed over, and the start of each doc and table, so that nobody does it twice.
+   * A budget, not everything: the last eight delivered pieces, and of a doc or table its first 4,000 characters
+   * (redacted). So at most about 35,000 characters go into a prompt; what is further down a long file is not seen.
    */
   function teamSoFar(but = null) {
-    return [...works.values()].filter((x) => x !== but && x.state === 'ready').slice(-8).map((x) => {
-      const head = `${cast.person(x.who)?.name} did "${x.title}" (${THING[x.kind]}, ${x.kept ? 'kept' : 'not judged yet'}${x.landed?.where ? `, at ${x.landed.where}` : ''})${x.summary ? ` and said: ${x.summary}` : ''}`;
-      const body = x.kept && ['doc', 'table'].includes(x.kind) && readText(vdir(x), shown(x));
+    return [...works.values()].filter((x) => x !== but && x.state === 'ready' && !x.stopped).slice(-8).map((x) => {
+      const head = `${cast.person(x.who)?.name} did "${x.title}" (${THING[x.kind]}${x.landed?.where ? `, at ${x.landed.where}` : ''})${x.summary ? ` and said: ${x.summary}` : ''}`;
+      const body = ['doc', 'table'].includes(x.kind) && readText(vdir(x), shown(x));
       return body ? `${head}\n<file name="${shown(x)}">\n${redact(body).slice(0, 4000)}\n</file>` : head;
     }).join('\n') || 'none';
   }
@@ -360,87 +385,46 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
     versionDir: (id, v) => { const w = works.get(id); return w && v >= 1 && v <= w.version ? vdir(w, v) : null; },
     /** The names the second port may send for this job. */
     servable: (id) => { const w = works.get(id); return w ? [shown(w), 'shot.jpg', 'film.mp4', THREE_D.has(w.kind) && LIB, w.kind === 'code' && TRY].filter(Boolean) : []; },
-    /** From a mission, with the plan they heard and their answers. */
-    create(m, { plan = '', answers = {} } = {}) {
+    /** Go, from a mission: `planner(signal)` says the plan in one sentence; the work starts right after it. */
+    create(m, { planner = null } = {}) {
       const id = `w${m.id.slice(1)}`;
       if (works.has(id)) throw Object.assign(new Error('That one is already started.'), { status: 409 });
       const w = {
         id, missionId: m.id, who: m.who, kind: m.deliverable.kind, file: m.deliverable.file, slug: m.slug, title: speech(redact(m.title), 80), brief: redact(m.brief ?? '').slice(0, 3000),
-        mission: { why: m.why, quote: m.quote.text, t: m.quote.t, plan: redact(plan), answers }, project: m.project, lands: m.lands, landed: null,
-        state: 'queued', version: 1, madeAt: null, seconds: 0, engine: null, rulesUsed: [], summary: '', kept: false, repo: null, subs: new Set(),
+        mission: { why: m.why, quote: m.quote.text, t: m.quote.t, plan: '' }, project: m.project, lands: m.lands, landed: null,
+        state: 'queued', version: 1, madeAt: null, seconds: 0, engine: null, rulesUsed: [], suggest: [], summary: '', repo: null, planner, subs: new Set(),
       };
       works.set(w.id, w); enqueue(w); return w;
     },
-    /** Redo with a note: the note becomes a rule this teammate keeps, and the same mission is done again. */
+    /** Comment: the note becomes a rule this teammate keeps, and the same mission is done again. The new version lands too. */
     redo(id, text) {
       const w = get(id);
       return inTurn(w, async () => {
         busy(w);
-        if (w.gone) throw Object.assign(new Error('There is no such piece of work.'), { status: 404 });
+        if (w.stopped) throw Object.assign(new Error('There is no such piece of work.'), { status: 404 });
         if (w.repo && (await inUse(w.project.path, w.repo.branch))) throw Object.assign(new Error(`Switch away from ${w.repo.branch} first.`), { status: 409 }); // never moved under somebody
         const rule = text ? store.addRule(w.who, text, w.title) : null;
         if (rule) store.remember(w.who, 'rule', `They sent "${w.title}" back and said: ${rule.text}`, 9);
-        if (w.state === 'ready') { w.good = Object.fromEntries(['state', 'version', 'error', 'kept', 'film', 'shot', 'tryIt', 'summary', 'rulesUsed', 'rulesFrom', 'seconds', 'madeAt', 'engine', 'landed'].map((k) => [k, w[k] ?? null])); w.version++; }
-        Object.assign(w, { kept: false, film: false, shot: false, tryIt: false, tryErr: false }); // this version is not kept yet; one that was stays so (w.repo.kept)
+        if (w.state === 'ready') { w.good = Object.fromEntries(['state', 'version', 'error', 'film', 'shot', 'tryIt', 'summary', 'suggest', 'rulesUsed', 'rulesFrom', 'seconds', 'madeAt', 'engine', 'landed'].map((k) => [k, w[k] ?? null])); w.version++; }
+        Object.assign(w, { film: false, shot: false, tryIt: false, tryErr: false, suggest: [] });
         enqueue(w, rule?.text ?? w.correction ?? null); return w;
       });
     },
-    /** Keep: the branch stays (its worktree goes, so they can check it out), or the file goes into their folder under a free name. */
-    async keep(id) {
+    /**
+     * Stop: the card goes off the board, and nothing the game made is deleted. A job not started yet never starts; a running
+     * one stops, and its attempt stays where it is, as any failed one does. Delivered work stays where it landed. -> where it all is.
+     */
+    async stop(id) {
       const w = get(id);
       return inTurn(w, async () => {
-        if (w.state !== 'ready' || w.gone) throw Object.assign(new Error('It is not finished.'), { status: 409 });
-        if (w.kept) return view(w);
-        if (w.mode === 'repo') { w.repo.kept = true; save(w); } // for good: a redo after this never makes the branch one that Kill deletes
-        else if (w.mode === 'folder' && w.project?.path) {
-          const body = readMade(vdir(w), w.file); if (!body) throw Object.assign(new Error('The file is gone.'), { status: 404 });
-          const name = freeName(w.project.path, w.file), to = path.join(w.project.path, name);
-          fs.writeFileSync(to, HTML.has(w.kind) ? portable(withLib(body.toString()), w.title) : body, { flag: 'wx' }); // never over anything
-          w.landed = { kind: 'file', where: tilde(to) };
+        if (!w.stopped) {
+          w.ctl?.abort(); const i = queue.indexOf(w); if (i >= 0) { queue.splice(i, 1); status(w, 'failed', { error: 'Stopped.', code: 'stopped' }); fallBack(w); }
+          await w.job; // its agent stopped, and whatever it was in the middle of has finished
+          w.stopped = true; save(w);
+          store.remember(w.who, 'stopped', `They stopped "${w.title}".`, 6);
         }
-        w.kept = true; save(w);
-        store.remember(w.who, 'kept', `They kept "${w.title}", ${THING[w.kind]} that ${cast.person(w.who)?.name} did. It is in ${w.landed?.where}.`, 7);
-        return view(w);
+        return { ok: true, left: [...new Set([...(w.landedAt ?? []), ...(w.repo ? [`${w.repo.branch} in ${tilde(w.project.path)}`] : []), ...(w.left ?? []), tilde(jobDir(w))])] };
       });
-    },
-    /** Not kept: it goes, with its branch and worktree, or its files. A branch that ever had a kept version on it stays. */
-    async kill(id) {
-      const w = get(id);
-      return inTurn(w, async () => {
-        if (w.gone) return { ok: true };
-        if (w.kept) throw Object.assign(new Error('That one is kept. It stays where it landed.'), { status: 409 });
-        w.ctl?.abort(); const i = queue.indexOf(w); if (i >= 0) { queue.splice(i, 1); w.state = 'failed'; }
-        await w.job; // its agent stopped, and whatever it was in the middle of (a worktree being made) has finished
-        if (w.gone) return { ok: true };
-        if (w.repo) await dropBranch(w.project.path, w.repo);
-        w.gone = true; works.delete(id);
-        // The job's folder goes piece by piece. Anything that is or holds a git checkout (a .git anywhere in it, whatever its
-        // name, the old work/<id>/repo too) is never deleted by hand: it goes by the guarded git worktree remove, or stays.
-        const left = [];
-        for (const f of fs.existsSync(jobDir(w)) ? fs.readdirSync(jobDir(w)) : []) {
-          const full = path.join(jobDir(w), f);
-          if (!holdsGit(full)) { fs.rmSync(full, { recursive: true, force: true }); continue; }
-          const known = (w.trees ?? []).find((t) => t.workTree === full);
-          if (known?.commit && !known.ref) { left.push(full); continue; } // its commit has no other home: the tree stays
-          const gitDir = known?.gitDir ?? (fs.existsSync(path.join(full, '.git')) && (await git(full, ['rev-parse', '--absolute-git-dir']).catch(() => '')).trim());
-          if (!(gitDir && w.project?.path && (await removeWorktree(w.project.path, { workTree: full, gitDir }).catch(() => false)))) left.push(full);
-        }
-        if (!left.length) fs.rmSync(jobDir(w), { recursive: true, force: true });
-        store.remember(w.who, 'killed', `They threw away "${w.title}".`, 6);
-        for (const s of w.subs) s({ n: (w.log?.length ?? 0) + 1, event: 'status', data: { state: 'failed', error: 'Killed.', code: 'killed' } });
-        return { ok: true, left: [...left.map(tilde), ...(w.trees ?? []).map((t) => t.ref).filter(Boolean)] };
-      });
-    },
-    stop(id) { const w = get(id); const i = queue.indexOf(w); w.ctl?.abort(); if (i >= 0) { queue.splice(i, 1); status(w, 'failed', { error: 'Stopped.', code: 'stopped' }); fallBack(w); } return view(w); },
-    /** One file to keep elsewhere: the text, the table, the change, or a page that opens on its own. */
-    copy(id) {
-      const w = get(id); if (w.state !== 'ready') throw Object.assign(new Error('It is not finished.'), { status: 409 });
-      const name = w.kind === 'code' && w.mode !== 'patch' ? 'diff.patch' : w.film ? 'film.mp4' : shown(w), body = readMade(vdir(w), name);
-      if (!body) throw Object.assign(new Error('The file is gone.'), { status: 404 });
-      const out = w.kind === 'code' ? `${w.slug}.patch` : w.film ? `${w.slug}.mp4` : shown(w);
-      // A copy that opens on its own carries the 3D library inside it.
-      if (out.endsWith('.html')) return { name: out, type: 'text/html; charset=utf-8', body: portable(withLib(body.toString()), w.title) };
-      return { name: out, type: out.endsWith('.csv') ? 'text/csv; charset=utf-8' : out.endsWith('.mp4') ? 'video/mp4' : 'text/plain; charset=utf-8', body };
     },
     stopAll() { for (const w of works.values()) w.ctl?.abort(); },
   };

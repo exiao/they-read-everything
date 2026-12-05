@@ -8,8 +8,8 @@ export function renderWork(work) {
   const kind = kindOf(work);
   if (kind === 'doc' && work.text?.trim()) return h('div', { class: 'sheet-wrap', tabIndex: 0 }, h('article', { class: 'sheet' }, markdown(work.text)));
   if (kind === 'table') { const rows = work.data?.rows ? [work.data.columns || Object.keys(work.data.rows[0] || {}), ...work.data.rows.map((r) => (Array.isArray(r) ? r : Object.values(r)))] : csv(work.text || ''); if (rows.length) return grid(rows); }
-  // A change to something a page shows: try the page first, the change one tap away.
-  if (kind === 'code' && work.url && work.diff) return tabs([[t('view.try'), () => frame(work)], [t('view.change'), () => diff(work.diff)]]);
+  // A change to something a page shows: try the page first, the changed files one tap away.
+  if (kind === 'code' && work.url && work.diff) return tabs([[t('view.try'), () => frame(work)], [(work.landed?.files || []).map((f) => f.file).join(', ') || t('kind.code'), () => diff(work.diff)]]);
   if (kind === 'code' && (work.diff || work.text)) return diff(work.diff || work.text);
   if (!work.url) return h('p', { class: 'viewer-note' }, t('view.empty'));
   if (/\.(mp4|webm)(\?|$)/.test(work.url))

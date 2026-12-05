@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { retrieve, createStore } from '../server/memory.mjs';
 import { weigh, countAsks } from '../server/asks.mjs';
 import { checkMission, factCheck, recordsOf, slugOf, landsFor } from '../server/read.mjs';
-import { checkQuestions, planStream } from '../server/plan.mjs';
+import { oneSentence } from '../server/plan.mjs';
 import { scanLogs } from '../server/logs.mjs';
 import { askLine } from '../server/prompts.mjs';
 import { loadCast } from '../server/cast.mjs';
@@ -86,16 +86,9 @@ test('killed missions never come back, nor the same work in other words', async 
   assert.equal(createStore(c.store.dir).isKilled(m), true, 'after a restart too');
   h.done();
 });
-test('plans: at most one question, with two or three answers', () => {
-  const q = checkQuestions([{ text: 'Which phone?', options: ['iPhone', 'Android', 'Both', 'Neither'] }, { text: 'One answer only', options: ['x'] }, { text: 'Keep the snap?', options: ['Yes', 'No', 'Yes'] }, { text: 'Third', options: ['a', 'b'] }]);
-  assert.deepEqual(q, [{ id: 'q1', text: 'Which phone?', options: ['iPhone', 'Android', 'Both'] }]);
-  assert.deepEqual(checkQuestions('nonsense'), []);
-  for (const size of [1, 4, 1000]) {
-    let out = ''; const s = planStream((d) => { out += d; }), text = 'I read day-view.js first. Then I swap mouse for pointer events. A third sentence.\nQUESTIONS [{"text":"Which phone?","options":["iPhone","Both"]}]';
-    for (let i = 0; i < text.length; i += size) s.push(text.slice(i, i + size));
-    const r = s.end();
-    assert.doesNotMatch(out, /QUESTIONS/, `${size} at a time`); assert.equal(r.plan, 'I read day-view.js first.'); assert.equal(r.questions.length, 1);
-  }
+test('a plan is one sentence, also when a quoted label ends in a full stop', () => {
+  assert.equal(oneSentence('I read day-view.js first. Then I swap mouse for pointer events. A third sentence.'), 'I read day-view.js first.');
+  assert.equal(oneSentence('I rename "Save." to "Send." in the form, then check it. Then more.'), 'I rename "Save." to "Send." in the form, then check it.');
 });
 test('a redo note becomes a rule that survives a restart; a rule for everyone reaches the others', () => {
   const h = fakeHome(), s = createStore(h.home);
