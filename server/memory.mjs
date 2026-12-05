@@ -1,0 +1,73 @@
+// Memory after Park et al., Generative Agents (arXiv 2304.03442): observations scored by recency, importance and relevance.
+// asks.json = what they typed (from the logs). memory.json = what happened in the game.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { words, stem, redact, squash } from './text.mjs';
+
+export const newId = (p) => `${p}${crypto.randomBytes(5).toString('hex')}`;
+
+export function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+export function writeJson(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 1), { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/** The weights are the ones in the paper's code: recency 0.5, relevance 3, importance 2. */
+export function retrieve(memories, { focus = [], topic = '', now = new Date().toISOString(), limit = 20, perGroup = 2 } = {}) {
+  if (!memories.length) return [];
+  const topicWords = new Set(words(topic).map(stem)), focusWords = new Set(focus.flatMap((f) => words(f)).map(stem));
+  const bags = memories.map((m) => new Set(words(m.text).map(stem)));
+  const df = new Map(); for (const b of bags) for (const w of b) df.set(w, (df.get(w) ?? 0) + 1);
+  const idf = (w) => Math.log(1 + memories.length / (df.get(w) ?? 1));
+  const raw = memories.map((m, i) => {
+    let rel = 0;
+    for (const w of bags[i]) { if (topicWords.has(w)) rel += 2 * idf(w); else if (focusWords.has(w)) rel += idf(w); }
+    return { rec: 0.995 ** Math.max(0, (new Date(now) - new Date(m.t)) / 36e5), imp: m.importance ?? 5, rel: rel / Math.sqrt(8 + bags[i].size) };
+  });
+  const norm = (k) => { const v = raw.map((r) => r[k]), lo = Math.min(...v), hi = Math.max(...v); return (x) => (hi > lo ? (x - lo) / (hi - lo) : 0.5); };
+  const [r, p, l] = [norm('rec'), norm('imp'), norm('rel')];
+  const scored = memories.map((m, i) => ({ m, score: 0.5 * r(raw[i].rec) + 2 * p(raw[i].imp) + 3 * l(raw[i].rel) })).sort((a, b) => b.score - a.score);
+  const used = new Map(), out = [];
+  for (const { m, score } of scored) {
+    const n = used.get(m.group) ?? 0;
+    if (m.group && n >= perGroup) continue; // the same ask ten times is one memory, not ten
+    if (m.group) used.set(m.group, n + 1);
+    out.push({ ...m, score });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** What happened in the game: rules they earned, things kept, sent back, said, or called wrong. */
+export function createStore(dir) {
+  const file = path.join(dir, 'memory.json');
+  const d = { rules: {}, memories: [], wrong: [], told: [], offers: {}, talks: {}, engine: null, ...readJson(file, {}) };
+  const save = () => writeJson(file, d);
+  const store = {
+    data: d, dir, save,
+    rules: (who) => d.rules[who] ?? [],
+    addRule(who, text, from) {
+      const t = redact(squash(text)).slice(0, 300); if (!t) return null;
+      const r = { text: t, from, at: new Date().toISOString() };
+      d.rules[who] = [...store.rules(who).filter((x) => x.text.toLowerCase() !== t.toLowerCase()), r].slice(-20);
+      save(); return r;
+    },
+    /** who = null: the whole room knows. */
+    remember(who, kind, text, importance = 6) {
+      d.memories.push({ id: newId('g'), who, kind, text: redact(squash(text)).slice(0, 500), t: new Date().toISOString(), importance });
+      if (d.memories.length > 400) d.memories.splice(0, d.memories.length - 400);
+      save();
+    },
+    known: (who) => d.memories.filter((m) => !m.who || m.who === who),
+    addWrong(f, text) { d.wrong.push({ id: f.id, title: f.title, quote: f.quote, text: redact(squash(text)).slice(0, 300), at: new Date().toISOString() }); save(); },
+    isWrong: (f) => d.wrong.some((w) => w.id === f.id || w.quote === f.quote || w.title.toLowerCase() === f.title.toLowerCase()),
+    addTold(f) { if (!store.wasTold(f)) { d.told = [...d.told, { title: f.title, quote: f.quote, at: new Date().toISOString() }].slice(-60); save(); } },
+    wasTold: (f) => d.told.some((w) => w.quote === f.quote || w.title.toLowerCase() === f.title.toLowerCase()),
+    addOffer(o) { d.offers[o.id] = o; const ids = Object.keys(d.offers); for (const id of ids.slice(0, Math.max(0, ids.length - 200))) delete d.offers[id]; save(); return o; },
+    said(who, from, text) { d.talks[who] = [...(d.talks[who] ?? []), { from, text: redact(squash(text)).slice(0, 600), at: new Date().toISOString() }].slice(-16); save(); },
+  };
+  return store;
+}

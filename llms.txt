@@ -1,0 +1,68 @@
+# They Read Everything
+
+> A 2D game that runs on the player's own computer. Six AI teammates read the last 30 days of what the player typed to Claude Code, Codex or Gemini. Each one tells them one true thing about how they work, with a quote, and offers to make something real from it: a page, a film, a 3D world, a game. The player judges it and the teammates remember.
+
+Source: https://github.com/exiao/they-read-everything
+
+These are setup steps for a coding agent working for the player. Do them in order. Do not read the player's chats yourself; the game does that.
+
+## 1. Tell the player what happens, then wait for a yes
+
+Say this in your own words, in a few lines:
+
+- The game reads chat logs on this computer: `~/.claude/projects`, `~/.codex/sessions` and `~/.gemini`, the last 30 days, only what they typed.
+- It takes out keys, tokens, passwords, emails and phone numbers it recognizes. Then it sends selected lines to the AI they pick, through that AI's own command line tool and their own account. Nothing goes to the makers of the game.
+- It uses their plan: one reading and six short checks a day, plus one job for each thing they ask for.
+- It saves its files in `~/.ambition-team`. Deleting that folder starts over.
+
+Ask whether to start with their own chats or with a made-up sample month (`--sample`). The sample also uses their AI, but reads none of their chats.
+
+## 2. Check the computer
+
+- `node --version` must be 20.11 or later. Node 22.15 or later is needed for Codex chats that are stored compressed.
+- `git --version` must work.
+- At least one of `claude`, `codex`, `agy` or `gemini` must be installed and signed in.
+- Optional: Chrome (made pages are checked before the player sees them) and ffmpeg (films become mp4).
+
+If something required is missing, say which one and ask before you install it. Do not sign in for the player.
+
+## 3. Get the game
+
+There is nothing to build and no packages to install.
+
+```bash
+git clone https://github.com/exiao/they-read-everything.git ~/they-read-everything
+```
+
+If `~/they-read-everything` is already there, update it instead:
+
+```bash
+git -C ~/they-read-everything pull --ff-only
+```
+
+## 4. Start it
+
+```bash
+node ~/they-read-everything/server.mjs
+```
+
+Add `--sample` for the made-up month. It keeps running, so start it as a background process. It opens the browser and prints a line that starts with `The team is in:` followed by the address. Give the player that full address.
+
+If your sandbox blocks network access, local ports or the chat folders, do not work around it. Give the player the command above to run in their own terminal.
+
+Other options: `--days 30`, `--port 4747`, `--no-open`.
+
+## 5. Hand over
+
+Tell the player to click the button in the browser to begin, and that Ctrl+C (or asking you) stops the game. Then stop. The rest happens in the game.
+
+## If something goes wrong
+
+- "not signed in": the player runs `claude`, `codex login` or `agy` once in a terminal and signs in.
+- The port is taken: add `--port 4848`.
+- No chats found: add `--days 90`, or use `--sample`.
+- To remove everything: stop the game, then delete `~/they-read-everything` and `~/.ambition-team`. Ask the player first.
+
+## More
+
+- [README](https://raw.githubusercontent.com/exiao/they-read-everything/main/README.md): what it reads, where it goes, how to change the teammates

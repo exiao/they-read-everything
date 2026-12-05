@@ -1,0 +1,401 @@
+booked_for,time,salon,customer,dog,breed,service,price,visits_before,days_booked_ahead,reminder_sent,status
+2026-09-01,15:30,TEST SALON (do not use),TEST,test dog,test,de-shed,48,12,12,no,cancelled_by_customer
+2026-09-01,16:30,Low Bark,C181,Susan,pug,puppy first visit,30,0,1,no,completed
+2026-09-01,13:00,The Tall Schnauzer,C265,Trevor,shih tzu,nails,15,7,16,no,completed
+2026-09-01,14:30,The Tall Schnauzer,C250,Gravy,spaniel,puppy first visit,30,0,19,yes,completed
+2026-09-01,09:30,The Damp Corgi,C259,Dr. Paws,bichon,de-shed,48,3,9,no,cancelled_by_salon
+2026-09-01,09:30,The Tall Schnauzer,C222,Biscuit,cockapoo,nails,15,11,21,yes,completed
+2026-09-01,12:00,The Tall Schnauzer,C171,Noodle,whippet,de-shed,48,14,15,no,completed
+2026-09-02,14:00,Poodle Logistics,C238,Gravy,spaniel,de-shed,48,9,26,yes,completed
+2026-09-02,13:30,The Tall Schnauzer,C215,Big Ron,chihuahua,nails,15,8,1,yes,completed
+2026-09-02,10:30,Poodle Logistics,C135,Toast,corgi,puppy first visit,30,12,1,yes,cancelled_by_salon
+2026-09-02,12:00,Poodle Logistics,C152,Noodle,whippet,nails,15,0,18,yes,completed
+2026-09-02,11:30,Marnie's Shed,C233,Trevor,shih tzu,full groom,62,9,6,no,completed
+2026-09-02,10:30,Wet Wednesday,C120,Dr. Paws,bichon,nails,15,11,23,yes,completed
+2026-09-02,16:30,Wet Wednesday,C187,Big Ron,chihuahua,wash and dry,35,0,1,no,completed
+2026-09-03,12:00,Wet Wednesday,C259,Gravy,spaniel,puppy first visit,30,0,6,yes,cancelled_by_salon
+2026-09-03,13:30,The Damp Corgi,C208,Linda,afghan hound,puppy first visit,30,5,23,yes,completed
+2026-09-03,13:30,Wet Wednesday,C164,Pickle,dachshund,de-shed,48,3,21,yes,completed
+2026-09-03,13:00,Second Rinse,C189,Gravy,spaniel,wash and dry,35,14,19,yes,completed
+2026-09-03,10:00,The Tall Schnauzer,C103,Toast,corgi,full groom,62,5,27,yes,completed
+2026-09-03,14:30,Low Bark,C241,Mabel,labrador,full groom,62,0,26,no,cancelled_by_customer
+2026-09-04,14:30,Low Bark,C172,Duke,yorkie,wash and dry,35,9,8,no,completed
+2026-09-04,14:30,The Tall Schnauzer,C187,Big Ron,chihuahua,nails,15,0,10,yes,completed
+2026-09-04,11:30,The Damp Corgi,C132,Hazel,terrier,full groom,62,9,7,no,completed
+2026-09-04,14:00,Wet Wednesday,C230,Gravy,spaniel,puppy first visit,30,4,14,yes,completed
+2026-09-04,14:00,Wet Wednesday,C135,Linda,afghan hound,full groom,62,0,8,yes,cancelled_by_customer
+2026-09-04,13:00,Gerald,C113,Dr. Paws,bichon,nails,15,9,21,yes,completed
+2026-09-04,10:30,Second Rinse,C124,Mabel,labrador,puppy first visit,30,0,21,no,completed
+2026-09-05,14:00,Wet Wednesday,C176,Duke,yorkie,nails,15,4,4,yes,completed
+2026-09-05,09:00,Gerald,C190,Admiral,newfoundland,de-shed,48,0,2,yes,completed
+2026-09-05,10:30,Marnie's Shed,C247,Noodle,whippet,puppy first visit,30,0,5,yes,cancelled_by_customer
+2026-09-05,14:30,Wet Wednesday,C210,Moss,border collie,puppy first visit,30,3,5,yes,completed
+2026-09-05,11:30,Low Bark,C238,Trevor,shih tzu,full groom,62,0,12,no,completed
+2026-09-05,12:30,Marnie's Shed,C156,Dr. Paws,bichon,wash and dry,35,6,8,yes,completed
+2026-09-06,12:00,Gerald,C147,Admiral,newfoundland,de-shed,48,12,19,no,completed
+2026-09-06,14:00,The Damp Corgi,C105,Big Ron,chihuahua,full groom,62,0,10,yes,cancelled_by_customer
+2026-09-06,14:30,Gerald,C131,Dr. Paws,bichon,wash and dry,35,13,18,yes,completed
+2026-09-06,09:30,Gerald,C202,Linda,afghan hound,full groom,62,7,1,no,completed
+2026-09-06,15:00,The Tall Schnauzer,C144,Susan,pug,wash and dry,35,0,9,no,completed
+2026-09-06,14:00,Low Bark,C213,Susan,pug,wash and dry,35,2,1,no,no_show
+2026-09-06,15:30,The Damp Corgi,C110,Biscuit,cockapoo,de-shed,48,9,20,yes,cancelled_by_customer
+2026-09-07,13:00,The Damp Corgi,C118,Hazel,terrier,de-shed,48,0,26,no,completed
+2026-09-07,13:30,The Damp Corgi,C147,Susan,pug,nails,15,0,12,no,completed
+2026-09-07,09:00,Gerald,C103,Admiral,newfoundland,wash and dry,35,8,8,yes,completed
+2026-09-07,12:30,Second Rinse,C108,Olive,poodle,de-shed,48,2,24,no,no_show
+2026-09-07,13:30,Second Rinse,C118,Biscuit,cockapoo,puppy first visit,30,9,8,no,cancelled_by_customer
+2026-09-07,15:00,The Damp Corgi,C244,Olive,poodle,de-shed,48,13,4,yes,completed
+2026-09-08,12:30,Marnie's Shed,C115,Hazel,terrier,wash and dry,35,0,2,yes,completed
+2026-09-08,10:00,The Tall Schnauzer,C227,Mabel,labrador,de-shed,48,1,17,yes,completed
+2026-09-08,09:00,Marnie's Shed,C206,Mabel,labrador,de-shed,48,0,29,no,no_show
+2026-09-08,10:30,Poodle Logistics,C147,Duke,yorkie,full groom,62,5,26,yes,cancelled_by_customer
+2026-09-08,11:30,Poodle Logistics,C244,Susan,pug,wash and dry,35,14,3,yes,completed
+2026-09-08,10:00,Second Rinse,C200,Mabel,labrador,de-shed,48,12,1,no,completed
+2026-09-08,14:30,Second Rinse,C148,Big Ron,chihuahua,puppy first visit,30,8,21,no,completed
+2026-09-09,13:00,Gerald,C113,Susan,pug,wash and dry,35,0,22,no,no_show
+2026-09-09,15:30,Gerald,C247,Moss,border collie,nails,15,10,12,no,cancelled_by_customer
+2026-09-09,14:30,Wet Wednesday,C147,Duke,yorkie,nails,15,11,1,no,completed
+2026-09-09,09:00,Gerald,C145,Admiral,newfoundland,full groom,62,0,21,yes,completed
+2026-09-09,12:00,The Damp Corgi,C238,Admiral,newfoundland,nails,15,0,2,yes,completed
+2026-09-09,10:30,The Tall Schnauzer,C191,Olive,poodle,de-shed,48,0,25,no,no_show
+2026-09-09,11:30,Low Bark,C137,Gravy,spaniel,de-shed,48,11,8,yes,cancelled_by_customer
+2026-09-10,13:00,Poodle Logistics,C204,Moss,border collie,de-shed,48,8,1,no,completed
+2026-09-10,11:30,The Tall Schnauzer,C242,Mabel,labrador,wash and dry,35,4,2,no,completed
+2026-09-10,15:30,Marnie's Shed,C110,Duke,yorkie,wash and dry,35,7,1,no,completed
+2026-09-10,14:00,The Damp Corgi,C177,Hazel,terrier,full groom,62,0,26,no,no_show
+2026-09-10,09:00,The Tall Schnauzer,C146,Gravy,spaniel,nails,15,0,1,no,cancelled_by_customer
+2026-09-10,13:00,Gerald,C219,Duke,yorkie,de-shed,48,8,4,yes,completed
+2026-09-11,10:30,Low Bark,C207,Hazel,terrier,puppy first visit,30,8,12,no,completed
+2026-09-11,09:00,Second Rinse,C201,Noodle,whippet,puppy first visit,30,13,1,yes,completed
+2026-09-11,09:30,Marnie's Shed,C142,Kevin,goldendoodle,full groom,62,0,25,no,no_show
+2026-09-11,10:30,TEST SALON (do not use),TEST,asdf,test,de-shed,48,9,4,no,cancelled_by_salon
+2026-09-11,15:00,Low Bark,C247,Hazel,terrier,wash and dry,35,1,19,yes,completed
+2026-09-11,13:00,The Tall Schnauzer,C146,Admiral,newfoundland,nails,15,5,3,yes,completed
+2026-09-11,11:00,The Tall Schnauzer,C111,Mabel,labrador,de-shed,48,8,7,yes,completed
+2026-09-12,11:00,The Damp Corgi,C142,Kevin,goldendoodle,full groom,62,0,15,no,no_show
+2026-09-12,13:30,TEST SALON (do not use),TEST,test dog,test,full groom,62,4,1,no,cancelled_by_customer
+2026-09-12,14:30,The Damp Corgi,C263,Big Ron,chihuahua,de-shed,48,0,22,yes,completed
+2026-09-12,14:30,Low Bark,C235,Duke,yorkie,nails,15,5,12,yes,completed
+2026-09-12,13:30,Marnie's Shed,C252,Toast,corgi,de-shed,48,0,22,no,completed
+2026-09-12,09:00,Second Rinse,C140,Pickle,dachshund,wash and dry,35,8,1,no,cancelled_by_salon
+2026-09-13,14:00,TEST SALON (do not use),TEST,asdf,test,puppy first visit,30,0,3,no,cancelled_by_salon
+2026-09-13,15:30,Low Bark,C149,Admiral,newfoundland,nails,15,0,20,no,completed
+2026-09-13,15:30,Gerald,C173,Gravy,spaniel,full groom,62,9,17,yes,completed
+2026-09-13,11:00,Low Bark,C244,Biscuit,cockapoo,full groom,62,13,19,yes,completed
+2026-09-13,13:30,Second Rinse,C161,Admiral,newfoundland,puppy first visit,30,8,1,no,cancelled_by_salon
+2026-09-13,16:00,Gerald,C264,Moss,border collie,full groom,62,0,1,no,completed
+2026-09-13,14:00,Marnie's Shed,C236,Moss,border collie,wash and dry,35,13,3,no,completed
+2026-09-14,16:00,The Damp Corgi,C110,Dr. Paws,bichon,de-shed,48,0,6,no,completed
+2026-09-14,13:30,Wet Wednesday,C208,Admiral,newfoundland,wash and dry,35,7,24,yes,completed
+2026-09-14,11:00,Low Bark,C118,Gravy,spaniel,nails,15,0,20,yes,cancelled_by_salon
+2026-09-14,16:00,Marnie's Shed,C137,Mabel,labrador,wash and dry,35,14,1,no,completed
+2026-09-14,09:00,The Tall Schnauzer,C112,Biscuit,cockapoo,puppy first visit,30,0,1,yes,completed
+2026-09-14,16:00,Poodle Logistics,C217,Toast,corgi,full groom,62,5,6,yes,completed
+2026-09-15,09:30,Second Rinse,C250,Toast,corgi,de-shed,48,1,13,yes,completed
+2026-09-15,11:00,The Tall Schnauzer,C225,Olive,poodle,puppy first visit,30,12,23,yes,cancelled_by_salon
+2026-09-15,14:00,Low Bark,C189,Pickle,dachshund,full groom,62,9,1,no,completed
+2026-09-15,12:30,The Tall Schnauzer,C128,Dr. Paws,bichon,wash and dry,35,10,8,yes,completed
+2026-09-15,12:30,Wet Wednesday,C231,Big Ron,chihuahua,nails,15,0,13,no,completed
+2026-09-15,16:30,Poodle Logistics,C147,Susan,pug,wash and dry,35,14,1,yes,completed
+2026-09-15,16:30,Marnie's Shed,C188,Admiral,newfoundland,puppy first visit,30,7,8,no,cancelled_by_customer
+2026-09-16,09:30,Poodle Logistics,C157,Noodle,whippet,wash and dry,35,3,8,yes,completed
+2026-09-16,10:00,The Damp Corgi,C259,Gravy,spaniel,de-shed,48,0,9,no,completed
+2026-09-16,13:30,Second Rinse,C183,Duke,yorkie,puppy first visit,30,0,1,no,completed
+2026-09-16,12:30,Wet Wednesday,C263,Dr. Paws,bichon,full groom,62,7,18,yes,completed
+2026-09-16,15:30,Marnie's Shed,C211,Trevor,shih tzu,full groom,62,10,5,yes,cancelled_by_customer
+2026-09-16,14:30,Poodle Logistics,C115,Toast,corgi,nails,15,0,2,yes,completed
+2026-09-17,12:30,Wet Wednesday,C251,Pickle,dachshund,wash and dry,35,5,22,yes,completed
+2026-09-17,13:30,Second Rinse,C238,Pickle,dachshund,full groom,62,0,2,no,completed
+2026-09-17,14:30,Marnie's Shed,C143,Noodle,whippet,full groom,62,0,23,no,completed
+2026-09-17,09:00,The Damp Corgi,C190,Noodle,whippet,wash and dry,35,0,26,yes,cancelled_by_customer
+2026-09-17,13:30,Low Bark,C261,Moss,border collie,puppy first visit,30,0,1,no,completed
+2026-09-17,14:30,Wet Wednesday,C148,Moss,border collie,nails,15,9,9,yes,completed
+2026-09-17,09:00,Gerald,C104,Moss,border collie,nails,15,5,11,yes,completed
+2026-09-18,14:00,Low Bark,C138,Olive,poodle,full groom,62,2,22,yes,completed
+2026-09-18,09:30,Gerald,C163,Olive,poodle,full groom,62,6,2,yes,cancelled_by_customer
+2026-09-18,14:00,Gerald,C212,Trevor,shih tzu,full groom,62,0,4,no,completed
+2026-09-18,14:00,The Damp Corgi,C209,Moss,border collie,puppy first visit,30,11,1,yes,completed
+2026-09-18,12:30,The Tall Schnauzer,C204,Admiral,newfoundland,puppy first visit,30,7,1,yes,completed
+2026-09-18,14:30,Second Rinse,C250,Duke,yorkie,nails,15,3,19,yes,no_show
+2026-09-18,10:00,Marnie's Shed,C194,Olive,poodle,nails,15,0,2,yes,cancelled_by_customer
+2026-09-19,16:00,The Damp Corgi,C170,Noodle,whippet,nails,15,0,17,yes,completed
+2026-09-19,13:30,Gerald,C223,Biscuit,cockapoo,wash and dry,35,14,12,no,completed
+2026-09-19,14:00,The Tall Schnauzer,C261,Linda,afghan hound,wash and dry,35,0,3,yes,completed
+2026-09-19,12:30,The Tall Schnauzer,C252,Linda,afghan hound,wash and dry,35,3,4,no,no_show
+2026-09-19,09:00,Marnie's Shed,C268,Olive,poodle,puppy first visit,30,0,16,yes,cancelled_by_customer
+2026-09-19,13:00,The Tall Schnauzer,C116,Susan,pug,full groom,62,0,1,yes,completed
+2026-09-20,09:30,Wet Wednesday,C127,Mabel,labrador,full groom,62,0,5,no,completed
+2026-09-20,16:00,Gerald,C226,Dr. Paws,bichon,full groom,62,13,9,no,completed
+2026-09-20,13:30,Wet Wednesday,C201,Linda,afghan hound,wash and dry,35,0,26,no,no_show
+2026-09-20,12:30,Second Rinse,C175,Biscuit,cockapoo,nails,15,11,8,yes,cancelled_by_customer
+2026-09-20,13:30,Second Rinse,C114,Biscuit,cockapoo,wash and dry,35,2,1,yes,completed
+2026-09-20,11:00,Low Bark,C226,Trevor,shih tzu,full groom,62,8,5,yes,completed
+2026-09-20,12:30,Gerald,C177,Gravy,spaniel,puppy first visit,30,0,1,yes,completed
+2026-09-21,11:00,The Tall Schnauzer,C191,Dr. Paws,bichon,de-shed,48,0,14,no,no_show
+2026-09-21,13:00,Gerald,C109,Duke,yorkie,de-shed,48,3,9,no,cancelled_by_customer
+2026-09-21,14:00,Second Rinse,C245,Big Ron,chihuahua,full groom,62,6,1,yes,completed
+2026-09-21,15:30,Marnie's Shed,C246,Linda,afghan hound,wash and dry,35,1,23,no,completed
+2026-09-21,11:00,The Damp Corgi,C207,Biscuit,cockapoo,de-shed,48,4,15,no,completed
+2026-09-21,16:30,Second Rinse,C178,Noodle,whippet,de-shed,48,0,28,no,no_show
+2026-09-22,15:00,The Tall Schnauzer,C126,Mabel,labrador,full groom,62,5,5,yes,cancelled_by_customer
+2026-09-22,13:30,Marnie's Shed,C192,Dr. Paws,bichon,nails,15,4,8,no,completed
+2026-09-22,10:30,Low Bark,C171,Pickle,dachshund,puppy first visit,30,5,3,yes,completed
+2026-09-22,09:30,Marnie's Shed,C183,Pickle,dachshund,de-shed,48,0,4,yes,completed
+2026-09-22,12:00,Low Bark,C192,Linda,afghan hound,de-shed,48,0,27,no,no_show
+2026-09-22,10:00,Gerald,C246,Olive,poodle,wash and dry,35,0,8,yes,cancelled_by_customer
+2026-09-22,15:00,Poodle Logistics,C215,Dr. Paws,bichon,puppy first visit,30,8,3,no,completed
+2026-09-23,15:00,The Tall Schnauzer,C214,Biscuit,cockapoo,nails,15,12,8,no,completed
+2026-09-23,10:30,The Damp Corgi,C182,Mabel,labrador,de-shed,48,8,1,yes,completed
+2026-09-23,10:00,Gerald,C135,Moss,border collie,nails,15,0,18,no,no_show
+2026-09-23,13:00,TEST SALON (do not use),TEST,test dog,test,puppy first visit,30,0,9,no,cancelled_by_customer
+2026-09-23,16:00,The Tall Schnauzer,C119,Duke,yorkie,full groom,62,1,2,yes,completed
+2026-09-23,12:30,The Tall Schnauzer,C218,Pickle,dachshund,wash and dry,35,11,21,no,completed
+2026-09-24,12:30,The Damp Corgi,C123,Duke,yorkie,full groom,62,9,10,no,completed
+2026-09-24,13:00,Marnie's Shed,C142,Kevin,goldendoodle,full groom,62,0,17,no,no_show
+2026-09-24,10:30,TEST SALON (do not use),TEST,asdf,test,de-shed,48,6,7,no,cancelled_by_salon
+2026-09-24,10:00,Second Rinse,C241,Linda,afghan hound,full groom,62,5,11,yes,completed
+2026-09-24,16:30,Poodle Logistics,C158,Susan,pug,de-shed,48,5,1,no,completed
+2026-09-24,11:30,Gerald,C187,Mabel,labrador,puppy first visit,30,0,1,yes,completed
+2026-09-24,16:30,Marnie's Shed,C104,Toast,corgi,de-shed,48,10,1,no,cancelled_by_salon
+2026-09-25,11:30,TEST SALON (do not use),TEST,test dog,test,de-shed,48,2,22,no,cancelled_by_salon
+2026-09-25,11:30,Gerald,C107,Moss,border collie,wash and dry,35,2,11,yes,completed
+2026-09-25,10:30,Second Rinse,C231,Gravy,spaniel,puppy first visit,30,5,3,yes,completed
+2026-09-25,11:00,Second Rinse,C177,Susan,pug,full groom,62,8,23,yes,completed
+2026-09-25,14:00,Gerald,C191,Moss,border collie,nails,15,9,9,yes,cancelled_by_salon
+2026-09-25,15:30,Gerald,C209,Susan,pug,puppy first visit,30,4,14,no,completed
+2026-09-26,11:30,Gerald,C160,Gravy,spaniel,full groom,62,8,26,yes,completed
+2026-09-26,14:30,Second Rinse,C264,Susan,pug,puppy first visit,30,14,6,yes,completed
+2026-09-26,15:30,The Tall Schnauzer,C257,Toast,corgi,puppy first visit,30,0,5,yes,completed
+2026-09-26,16:30,Gerald,C112,Pickle,dachshund,nails,15,1,2,no,cancelled_by_salon
+2026-09-26,14:00,Gerald,C158,Big Ron,chihuahua,wash and dry,35,4,5,no,completed
+2026-09-26,14:00,Marnie's Shed,C184,Susan,pug,nails,15,5,18,no,completed
+2026-09-26,12:30,The Damp Corgi,C169,Trevor,shih tzu,full groom,62,13,2,no,completed
+2026-09-27,15:00,The Tall Schnauzer,C221,Susan,pug,nails,15,0,4,yes,completed
+2026-09-27,13:00,Marnie's Shed,C113,Noodle,whippet,puppy first visit,30,1,5,no,cancelled_by_salon
+2026-09-27,15:30,Marnie's Shed,C218,Hazel,terrier,nails,15,6,7,no,completed
+2026-09-27,12:30,The Damp Corgi,C264,Toast,corgi,wash and dry,35,10,11,yes,completed
+2026-09-27,16:00,Poodle Logistics,C170,Susan,pug,puppy first visit,30,4,11,no,completed
+2026-09-27,15:30,Wet Wednesday,C208,Olive,poodle,de-shed,48,9,8,yes,completed
+2026-09-27,11:30,Poodle Logistics,C231,Admiral,newfoundland,puppy first visit,30,0,9,yes,cancelled_by_customer
+2026-09-28,15:00,Low Bark,C253,Olive,poodle,nails,15,12,18,yes,completed
+2026-09-28,13:30,Poodle Logistics,C169,Moss,border collie,full groom,62,0,1,yes,completed
+2026-09-28,13:30,Wet Wednesday,C117,Gravy,spaniel,full groom,62,11,10,no,completed
+2026-09-28,13:00,The Damp Corgi,C230,Duke,yorkie,puppy first visit,30,5,1,yes,completed
+2026-09-28,15:30,Gerald,C196,Susan,pug,full groom,62,4,1,yes,cancelled_by_customer
+2026-09-28,12:00,Gerald,C159,Noodle,whippet,wash and dry,35,1,11,yes,completed
+2026-09-29,15:30,The Tall Schnauzer,C234,Trevor,shih tzu,nails,15,8,3,no,completed
+2026-09-29,11:30,Wet Wednesday,C226,Trevor,shih tzu,de-shed,48,11,20,no,completed
+2026-09-29,09:00,Second Rinse,C267,Susan,pug,de-shed,48,5,3,no,completed
+2026-09-29,15:00,Wet Wednesday,C156,Olive,poodle,nails,15,13,4,no,cancelled_by_customer
+2026-09-29,16:00,The Damp Corgi,C167,Moss,border collie,full groom,62,12,19,yes,completed
+2026-09-29,15:00,Second Rinse,C155,Big Ron,chihuahua,wash and dry,35,9,4,yes,completed
+2026-09-29,15:00,Second Rinse,C176,Olive,poodle,puppy first visit,30,13,25,yes,completed
+2026-09-30,13:00,Second Rinse,C241,Susan,pug,de-shed,48,0,6,no,completed
+2026-09-30,15:00,Marnie's Shed,C131,Susan,pug,nails,15,2,20,yes,cancelled_by_customer
+2026-09-30,09:00,Wet Wednesday,C254,Dr. Paws,bichon,nails,15,0,20,yes,completed
+2026-09-30,14:00,Gerald,C116,Hazel,terrier,wash and dry,35,0,1,yes,completed
+2026-09-30,09:00,The Tall Schnauzer,C180,Hazel,terrier,wash and dry,35,0,10,no,completed
+2026-09-30,13:00,Marnie's Shed,C151,Noodle,whippet,nails,15,12,10,no,completed
+2026-10-01,10:00,Second Rinse,C165,Noodle,whippet,nails,15,9,1,yes,cancelled_by_customer
+2026-10-01,14:00,Marnie's Shed,C214,Moss,border collie,de-shed,48,0,11,no,completed
+2026-10-01,13:30,Second Rinse,C212,Big Ron,chihuahua,puppy first visit,30,12,2,no,completed
+2026-10-01,14:00,Poodle Logistics,C175,Biscuit,cockapoo,puppy first visit,30,7,15,no,completed
+2026-10-01,16:30,Low Bark,C175,Admiral,newfoundland,wash and dry,35,4,15,yes,no_show
+2026-10-01,13:00,Wet Wednesday,C218,Moss,border collie,de-shed,48,0,19,yes,cancelled_by_customer
+2026-10-01,12:30,The Damp Corgi,C113,Olive,poodle,puppy first visit,30,14,25,yes,completed
+2026-10-02,15:30,Wet Wednesday,C237,Big Ron,chihuahua,de-shed,48,1,17,yes,completed
+2026-10-02,10:00,Marnie's Shed,C107,Admiral,newfoundland,wash and dry,35,14,1,yes,completed
+2026-10-02,15:30,The Tall Schnauzer,C137,Olive,poodle,wash and dry,35,0,20,no,no_show
+2026-10-02,12:00,Gerald,C108,Trevor,shih tzu,de-shed,48,11,23,yes,cancelled_by_customer
+2026-10-02,14:30,Wet Wednesday,C230,Susan,pug,full groom,62,10,9,no,completed
+2026-10-02,14:30,Wet Wednesday,C112,Duke,yorkie,puppy first visit,30,8,5,no,completed
+2026-10-03,11:00,The Damp Corgi,C264,Dr. Paws,bichon,nails,15,0,1,yes,completed
+2026-10-03,11:30,Second Rinse,C269,Hazel,terrier,nails,15,0,25,no,no_show
+2026-10-03,10:30,Second Rinse,C124,Trevor,shih tzu,de-shed,48,0,1,yes,cancelled_by_customer
+2026-10-03,15:30,The Tall Schnauzer,C248,Moss,border collie,wash and dry,35,12,1,yes,completed
+2026-10-03,15:30,Marnie's Shed,C268,Admiral,newfoundland,full groom,62,0,10,yes,completed
+2026-10-03,14:00,Wet Wednesday,C166,Toast,corgi,nails,15,5,1,no,completed
+2026-10-03,09:30,The Damp Corgi,C103,Linda,afghan hound,nails,15,0,32,no,no_show
+2026-10-04,13:00,Gerald,C107,Pickle,dachshund,nails,15,4,1,no,cancelled_by_customer
+2026-10-04,14:00,Gerald,C123,Dr. Paws,bichon,nails,15,1,10,yes,completed
+2026-10-04,10:30,Poodle Logistics,C214,Hazel,terrier,nails,15,0,1,yes,completed
+2026-10-04,11:00,Wet Wednesday,C131,Admiral,newfoundland,puppy first visit,30,0,7,yes,completed
+2026-10-04,13:30,Low Bark,C163,Susan,pug,puppy first visit,30,0,22,no,no_show
+2026-10-04,14:30,Low Bark,C227,Susan,pug,wash and dry,35,3,22,no,cancelled_by_customer
+2026-10-05,13:00,The Damp Corgi,C184,Olive,poodle,puppy first visit,30,0,4,no,completed
+2026-10-05,16:00,Wet Wednesday,C171,Toast,corgi,wash and dry,35,9,18,no,completed
+2026-10-05,16:30,Gerald,C141,Moss,border collie,full groom,62,10,1,no,completed
+2026-10-05,16:30,Second Rinse,C156,Duke,yorkie,wash and dry,35,0,19,no,no_show
+2026-10-05,15:30,TEST SALON (do not use),TEST,asdf,test,wash and dry,35,2,7,no,cancelled_by_salon
+2026-10-05,16:00,Wet Wednesday,C191,Biscuit,cockapoo,de-shed,48,10,9,no,completed
+2026-10-05,14:00,Marnie's Shed,C228,Linda,afghan hound,puppy first visit,30,12,3,yes,completed
+2026-10-06,10:00,Poodle Logistics,C241,Trevor,shih tzu,puppy first visit,30,5,21,yes,completed
+2026-10-06,11:30,Second Rinse,C142,Kevin,goldendoodle,full groom,62,0,19,no,no_show
+2026-10-06,14:00,TEST SALON (do not use),TEST,test dog,test,wash and dry,35,10,8,no,cancelled_by_salon
+2026-10-06,14:30,Poodle Logistics,C235,Dr. Paws,bichon,full groom,62,2,8,yes,completed
+2026-10-06,15:00,Marnie's Shed,C177,Dr. Paws,bichon,full groom,62,0,17,yes,completed
+2026-10-06,14:30,The Tall Schnauzer,C197,Trevor,shih tzu,de-shed,48,11,1,no,completed
+2026-10-06,11:00,Wet Wednesday,C218,Dr. Paws,bichon,puppy first visit,30,5,11,no,cancelled_by_salon
+2026-10-07,14:30,TEST SALON (do not use),TEST,asdf,test,nails,15,0,4,no,cancelled_by_customer
+2026-10-07,14:00,The Damp Corgi,C165,Trevor,shih tzu,wash and dry,35,0,8,yes,completed
+2026-10-07,16:00,Low Bark,C252,Duke,yorkie,nails,15,0,5,yes,completed
+2026-10-07,12:30,Wet Wednesday,C167,Mabel,labrador,de-shed,48,14,1,yes,completed
+2026-10-07,11:00,Poodle Logistics,C142,Toast,corgi,wash and dry,35,9,7,yes,cancelled_by_salon
+2026-10-07,10:30,Second Rinse,C252,Dr. Paws,bichon,nails,15,0,5,yes,completed
+2026-10-08,12:30,Gerald,C134,Admiral,newfoundland,de-shed,48,1,1,yes,completed
+2026-10-08,10:00,Wet Wednesday,C119,Pickle,dachshund,de-shed,48,1,23,yes,completed
+2026-10-08,13:00,The Damp Corgi,C239,Olive,poodle,wash and dry,35,0,7,yes,completed
+2026-10-08,12:30,Low Bark,C158,Trevor,shih tzu,nails,15,11,11,no,cancelled_by_salon
+2026-10-08,10:30,Second Rinse,C167,Big Ron,chihuahua,full groom,62,0,1,yes,completed
+2026-10-08,09:30,Low Bark,C115,Gravy,spaniel,full groom,62,6,2,yes,completed
+2026-10-08,13:30,Low Bark,C168,Toast,corgi,de-shed,48,5,8,yes,completed
+2026-10-09,10:00,Gerald,C114,Gravy,spaniel,puppy first visit,30,14,2,yes,completed
+2026-10-09,11:00,Gerald,C188,Pickle,dachshund,puppy first visit,30,2,1,yes,cancelled_by_salon
+2026-10-09,12:00,Poodle Logistics,C158,Pickle,dachshund,wash and dry,35,0,1,yes,completed
+2026-10-09,14:30,Poodle Logistics,C240,Duke,yorkie,puppy first visit,30,12,3,yes,completed
+2026-10-09,13:00,Marnie's Shed,C238,Hazel,terrier,de-shed,48,1,7,yes,completed
+2026-10-09,10:30,Low Bark,C151,Linda,afghan hound,puppy first visit,30,0,2,yes,completed
+2026-10-10,10:00,Low Bark,C174,Linda,afghan hound,puppy first visit,30,0,12,yes,cancelled_by_customer
+2026-10-10,13:00,Marnie's Shed,C108,Admiral,newfoundland,puppy first visit,30,11,9,yes,completed
+2026-10-10,14:30,Gerald,C168,Trevor,shih tzu,de-shed,48,0,1,yes,completed
+2026-10-10,15:30,Marnie's Shed,C138,Moss,border collie,full groom,62,6,6,no,completed
+2026-10-10,09:30,Wet Wednesday,C120,Gravy,spaniel,puppy first visit,30,6,17,yes,completed
+2026-10-10,09:00,Gerald,C255,Linda,afghan hound,full groom,62,0,7,yes,cancelled_by_customer
+2026-10-10,14:30,Marnie's Shed,C216,Duke,yorkie,de-shed,48,14,2,yes,completed
+2026-10-11,15:00,Second Rinse,C235,Dr. Paws,bichon,nails,15,12,18,no,completed
+2026-10-11,15:00,Low Bark,C232,Biscuit,cockapoo,nails,15,3,3,no,completed
+2026-10-11,16:00,Low Bark,C180,Trevor,shih tzu,wash and dry,35,14,10,yes,completed
+2026-10-11,14:00,Gerald,C231,Admiral,newfoundland,wash and dry,35,1,7,yes,cancelled_by_customer
+2026-10-11,11:30,Second Rinse,C137,Moss,border collie,wash and dry,35,2,10,no,completed
+2026-10-11,16:00,The Damp Corgi,C205,Toast,corgi,full groom,62,3,22,no,completed
+2026-10-12,16:00,Gerald,C193,Trevor,shih tzu,puppy first visit,30,3,1,yes,completed
+2026-10-12,11:00,Poodle Logistics,C106,Dr. Paws,bichon,nails,15,5,22,no,completed
+2026-10-12,16:30,Poodle Logistics,C123,Hazel,terrier,wash and dry,35,7,21,yes,cancelled_by_customer
+2026-10-12,13:00,The Tall Schnauzer,C124,Hazel,terrier,wash and dry,35,13,17,yes,completed
+2026-10-12,15:30,Marnie's Shed,C162,Biscuit,cockapoo,nails,15,1,1,no,completed
+2026-10-12,10:00,Low Bark,C268,Trevor,shih tzu,full groom,62,0,2,yes,completed
+2026-10-12,12:30,Gerald,C172,Dr. Paws,bichon,puppy first visit,30,1,3,no,completed
+2026-10-13,15:30,Second Rinse,C130,Toast,corgi,full groom,62,8,1,yes,cancelled_by_customer
+2026-10-13,15:00,Low Bark,C120,Linda,afghan hound,wash and dry,35,7,8,yes,completed
+2026-10-13,16:00,The Damp Corgi,C100,Big Ron,chihuahua,wash and dry,35,4,13,no,completed
+2026-10-13,15:30,Gerald,C254,Biscuit,cockapoo,full groom,62,3,20,no,completed
+2026-10-13,10:30,The Tall Schnauzer,C263,Toast,corgi,wash and dry,35,5,7,no,no_show
+2026-10-13,15:30,Wet Wednesday,C190,Admiral,newfoundland,wash and dry,35,6,2,yes,cancelled_by_customer
+2026-10-14,12:30,Low Bark,C250,Gravy,spaniel,nails,15,0,24,yes,completed
+2026-10-14,15:00,Low Bark,C258,Pickle,dachshund,full groom,62,14,15,yes,completed
+2026-10-14,12:00,Wet Wednesday,C230,Mabel,labrador,nails,15,0,1,no,completed
+2026-10-14,11:30,The Damp Corgi,C234,Dr. Paws,bichon,de-shed,48,0,26,no,no_show
+2026-10-14,14:30,Wet Wednesday,C199,Mabel,labrador,wash and dry,35,9,14,no,cancelled_by_customer
+2026-10-14,14:30,The Damp Corgi,C141,Dr. Paws,bichon,puppy first visit,30,0,3,yes,completed
+2026-10-14,09:30,The Damp Corgi,C231,Olive,poodle,nails,15,0,1,no,completed
+2026-10-15,16:30,Second Rinse,C141,Big Ron,chihuahua,nails,15,12,4,no,completed
+2026-10-15,12:00,Marnie's Shed,C157,Admiral,newfoundland,full groom,62,0,31,no,no_show
+2026-10-15,12:00,Poodle Logistics,C187,Mabel,labrador,wash and dry,35,0,1,no,cancelled_by_customer
+2026-10-15,15:30,The Tall Schnauzer,C133,Trevor,shih tzu,puppy first visit,30,8,1,yes,completed
+2026-10-15,11:00,Second Rinse,C136,Dr. Paws,bichon,puppy first visit,30,0,18,yes,completed
+2026-10-15,12:00,Marnie's Shed,C142,Dr. Paws,bichon,full groom,62,6,2,no,completed
+2026-10-15,16:30,The Damp Corgi,C115,Pickle,dachshund,puppy first visit,30,0,14,no,no_show
+2026-10-16,15:30,Wet Wednesday,C175,Biscuit,cockapoo,puppy first visit,30,14,12,yes,cancelled_by_customer
+2026-10-16,10:00,Gerald,C203,Gravy,spaniel,puppy first visit,30,13,3,yes,completed
+2026-10-16,16:30,Wet Wednesday,C218,Toast,corgi,wash and dry,35,10,25,yes,completed
+2026-10-16,13:00,Second Rinse,C205,Biscuit,cockapoo,nails,15,0,1,yes,completed
+2026-10-16,13:00,Gerald,C173,Pickle,dachshund,wash and dry,35,0,28,yes,no_show
+2026-10-16,12:30,The Tall Schnauzer,C250,Susan,pug,puppy first visit,30,9,2,no,cancelled_by_customer
+2026-10-17,16:30,Poodle Logistics,C257,Toast,corgi,nails,15,0,21,yes,completed
+2026-10-17,10:00,Gerald,C126,Moss,border collie,nails,15,0,1,no,completed
+2026-10-17,12:30,The Tall Schnauzer,C123,Linda,afghan hound,de-shed,48,1,3,yes,completed
+2026-10-17,09:00,Wet Wednesday,C252,Big Ron,chihuahua,nails,15,0,32,no,no_show
+2026-10-17,16:00,TEST SALON (do not use),TEST,test dog,test,nails,15,0,23,no,cancelled_by_salon
+2026-10-17,10:00,The Damp Corgi,C195,Duke,yorkie,full groom,62,11,1,yes,completed
+2026-10-17,13:00,The Tall Schnauzer,C246,Mabel,labrador,de-shed,48,13,11,yes,completed
+2026-10-18,09:00,Wet Wednesday,C101,Susan,pug,wash and dry,35,7,1,yes,completed
+2026-10-18,16:00,Gerald,C142,Kevin,goldendoodle,full groom,62,0,21,no,no_show
+2026-10-18,12:00,TEST SALON (do not use),TEST,asdf,test,nails,15,7,15,no,cancelled_by_customer
+2026-10-18,13:30,Low Bark,C146,Biscuit,cockapoo,nails,15,10,10,no,completed
+2026-10-18,10:00,The Damp Corgi,C167,Pickle,dachshund,full groom,62,6,26,yes,completed
+2026-10-18,11:00,Second Rinse,C133,Biscuit,cockapoo,de-shed,48,0,2,yes,completed
+2026-10-19,16:00,The Tall Schnauzer,C237,Moss,border collie,wash and dry,35,0,5,yes,cancelled_by_salon
+2026-10-19,14:30,TEST SALON (do not use),TEST,test dog,test,puppy first visit,30,8,8,no,cancelled_by_salon
+2026-10-19,14:30,Low Bark,C249,Toast,corgi,nails,15,8,7,no,completed
+2026-10-19,14:00,Wet Wednesday,C161,Big Ron,chihuahua,full groom,62,10,9,no,completed
+2026-10-19,16:00,The Tall Schnauzer,C108,Moss,border collie,puppy first visit,30,7,2,no,completed
+2026-10-19,15:30,The Tall Schnauzer,C120,Olive,poodle,wash and dry,35,7,7,yes,cancelled_by_salon
+2026-10-19,13:30,Low Bark,C115,Olive,poodle,nails,15,0,10,no,completed
+2026-10-20,16:00,Low Bark,C125,Gravy,spaniel,puppy first visit,30,7,1,yes,completed
+2026-10-20,15:30,Low Bark,C262,Dr. Paws,bichon,full groom,62,0,3,no,completed
+2026-10-20,16:00,Marnie's Shed,C165,Toast,corgi,wash and dry,35,13,6,yes,completed
+2026-10-20,13:30,Wet Wednesday,C244,Biscuit,cockapoo,puppy first visit,30,3,4,yes,cancelled_by_salon
+2026-10-20,16:00,Gerald,C218,Mabel,labrador,nails,15,8,15,no,completed
+2026-10-20,13:30,Poodle Logistics,C227,Gravy,spaniel,full groom,62,2,5,no,completed
+2026-10-21,09:00,Wet Wednesday,C225,Dr. Paws,bichon,wash and dry,35,14,16,no,completed
+2026-10-21,09:00,Marnie's Shed,C209,Susan,pug,puppy first visit,30,12,14,yes,completed
+2026-10-21,12:00,Second Rinse,C228,Trevor,shih tzu,full groom,62,1,11,yes,cancelled_by_salon
+2026-10-21,15:30,Low Bark,C123,Moss,border collie,full groom,62,11,19,yes,completed
+2026-10-21,13:00,Marnie's Shed,C110,Moss,border collie,full groom,62,0,1,yes,completed
+2026-10-21,12:30,Wet Wednesday,C251,Trevor,shih tzu,wash and dry,35,0,20,no,completed
+2026-10-21,14:30,Gerald,C105,Toast,corgi,full groom,62,9,27,no,completed
+2026-10-22,11:00,Marnie's Shed,C240,Olive,poodle,nails,15,10,1,yes,cancelled_by_salon
+2026-10-22,10:00,Wet Wednesday,C177,Pickle,dachshund,wash and dry,35,0,1,no,completed
+2026-10-22,12:00,Wet Wednesday,C185,Moss,border collie,wash and dry,35,0,23,yes,completed
+2026-10-22,11:00,Low Bark,C258,Hazel,terrier,puppy first visit,30,0,3,yes,completed
+2026-10-22,14:30,Marnie's Shed,C218,Olive,poodle,wash and dry,35,10,18,yes,completed
+2026-10-22,10:30,The Tall Schnauzer,C186,Noodle,whippet,puppy first visit,30,5,12,no,cancelled_by_customer
+2026-10-23,12:00,Wet Wednesday,C242,Duke,yorkie,wash and dry,35,0,3,yes,completed
+2026-10-23,09:00,Wet Wednesday,C253,Admiral,newfoundland,nails,15,0,13,no,completed
+2026-10-23,14:30,The Damp Corgi,C196,Gravy,spaniel,puppy first visit,30,5,18,yes,completed
+2026-10-23,12:30,Wet Wednesday,C212,Susan,pug,full groom,62,0,4,no,completed
+2026-10-23,15:30,Low Bark,C230,Big Ron,chihuahua,nails,15,11,3,yes,cancelled_by_customer
+2026-10-23,14:30,Gerald,C235,Toast,corgi,full groom,62,7,6,yes,completed
+2026-10-23,11:30,Second Rinse,C190,Moss,border collie,puppy first visit,30,0,7,yes,completed
+2026-10-24,12:30,Marnie's Shed,C106,Gravy,spaniel,nails,15,0,2,no,completed
+2026-10-24,14:30,The Damp Corgi,C168,Noodle,whippet,nails,15,13,14,no,completed
+2026-10-24,11:00,The Damp Corgi,C149,Hazel,terrier,nails,15,10,5,no,cancelled_by_customer
+2026-10-24,13:30,The Damp Corgi,C223,Toast,corgi,de-shed,48,0,2,yes,completed
+2026-10-24,16:00,The Tall Schnauzer,C129,Susan,pug,wash and dry,35,0,6,yes,completed
+2026-10-24,10:00,Wet Wednesday,C264,Moss,border collie,de-shed,48,3,22,no,completed
+2026-10-24,16:30,Gerald,C109,Admiral,newfoundland,de-shed,48,0,1,no,completed
+2026-10-25,10:30,Poodle Logistics,C162,Olive,poodle,wash and dry,35,12,1,yes,cancelled_by_customer
+2026-10-25,16:00,Gerald,C121,Trevor,shih tzu,nails,15,5,23,no,completed
+2026-10-25,11:30,Gerald,C117,Admiral,newfoundland,de-shed,48,7,7,yes,completed
+2026-10-25,14:30,Poodle Logistics,C225,Toast,corgi,de-shed,48,4,1,yes,completed
+2026-10-25,12:00,Low Bark,C211,Gravy,spaniel,full groom,62,6,14,no,no_show
+2026-10-25,12:00,Poodle Logistics,C164,Linda,afghan hound,de-shed,48,0,20,yes,cancelled_by_customer
+2026-10-26,14:00,Gerald,C169,Toast,corgi,nails,15,4,6,yes,completed
+2026-10-26,10:00,The Damp Corgi,C134,Olive,poodle,puppy first visit,30,13,5,yes,completed
+2026-10-26,11:00,Marnie's Shed,C108,Biscuit,cockapoo,full groom,62,13,15,yes,completed
+2026-10-26,10:30,Marnie's Shed,C130,Olive,poodle,nails,15,6,10,no,no_show
+2026-10-26,12:30,Poodle Logistics,C199,Olive,poodle,wash and dry,35,0,5,yes,cancelled_by_customer
+2026-10-26,13:30,Wet Wednesday,C130,Mabel,labrador,nails,15,2,1,yes,completed
+2026-10-26,12:30,Poodle Logistics,C167,Moss,border collie,nails,15,6,23,yes,completed
+2026-10-27,10:00,Wet Wednesday,C155,Duke,yorkie,nails,15,0,20,yes,completed
+2026-10-27,16:00,Gerald,C261,Biscuit,cockapoo,full groom,62,0,22,no,no_show
+2026-10-27,14:30,Marnie's Shed,C254,Big Ron,chihuahua,full groom,62,1,12,yes,cancelled_by_customer
+2026-10-27,10:00,Second Rinse,C252,Linda,afghan hound,puppy first visit,30,6,1,yes,completed
+2026-10-27,10:00,Low Bark,C160,Noodle,whippet,de-shed,48,0,1,yes,completed
+2026-10-27,10:30,Low Bark,C234,Gravy,spaniel,puppy first visit,30,5,2,yes,completed
+2026-10-28,10:30,Poodle Logistics,C110,Dr. Paws,bichon,full groom,62,0,18,no,no_show
+2026-10-28,14:30,Poodle Logistics,C153,Gravy,spaniel,wash and dry,35,13,16,no,cancelled_by_customer
+2026-10-28,11:30,Gerald,C260,Pickle,dachshund,puppy first visit,30,6,19,yes,completed
+2026-10-28,10:30,Gerald,C109,Trevor,shih tzu,puppy first visit,30,11,5,no,completed
+2026-10-28,11:00,The Tall Schnauzer,C165,Susan,pug,wash and dry,35,6,26,no,completed
+2026-10-28,16:00,The Damp Corgi,C128,Gravy,spaniel,de-shed,48,0,26,no,no_show
+2026-10-28,09:30,The Tall Schnauzer,C198,Biscuit,cockapoo,puppy first visit,30,14,6,yes,cancelled_by_customer
+2026-10-29,10:30,The Damp Corgi,C249,Biscuit,cockapoo,de-shed,48,10,17,yes,completed
+2026-10-29,09:00,Second Rinse,C261,Noodle,whippet,full groom,62,0,11,yes,completed
+2026-10-29,16:30,Marnie's Shed,C250,Mabel,labrador,puppy first visit,30,12,4,yes,completed
+2026-10-29,11:30,Wet Wednesday,C115,Gravy,spaniel,wash and dry,35,0,22,no,no_show
+2026-10-29,14:00,TEST SALON (do not use),TEST,asdf,test,puppy first visit,30,3,1,no,cancelled_by_customer
+2026-10-29,16:00,Gerald,C145,Olive,poodle,full groom,62,4,1,no,completed
+2026-10-30,09:00,Gerald,C165,Moss,border collie,de-shed,48,0,14,no,completed
+2026-10-30,14:30,Poodle Logistics,C202,Trevor,shih tzu,de-shed,48,14,1,no,completed
+2026-10-30,11:00,The Damp Corgi,C142,Kevin,goldendoodle,full groom,62,0,23,no,no_show
+2026-10-30,09:30,TEST SALON (do not use),TEST,test dog,test,full groom,62,11,15,no,cancelled_by_salon
+2026-10-30,10:30,The Tall Schnauzer,C101,Admiral,newfoundland,puppy first visit,30,0,1,yes,completed
+2026-10-30,11:00,The Tall Schnauzer,C124,Susan,pug,wash and dry,35,1,3,yes,completed
+2026-10-30,11:00,Poodle Logistics,C186,Hazel,terrier,de-shed,48,6,3,yes,completed
+2026-10-31,15:00,Marnie's Shed,C136,Susan,pug,de-shed,48,0,19,yes,cancelled_by_salon
+2026-10-31,15:00,TEST SALON (do not use),TEST,asdf,test,de-shed,48,0,22,no,cancelled_by_salon
+2026-10-31,12:00,Second Rinse,C184,Hazel,terrier,puppy first visit,30,0,2,yes,completed
+2026-10-31,15:00,Low Bark,C184,Biscuit,cockapoo,de-shed,48,1,24,no,completed
+2026-10-31,10:30,The Damp Corgi,C201,Mabel,labrador,puppy first visit,30,0,1,no,completed
+2026-10-31,16:30,Gerald,C249,Toast,corgi,de-shed,48,4,1,no,cancelled_by_salon

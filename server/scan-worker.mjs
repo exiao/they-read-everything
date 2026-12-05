@@ -1,0 +1,163 @@
+// Reads one log file at a time and sends back only what the person typed, already redacted.
+// Logs run to gigabytes: look for a few byte patterns first, parse only the lines that hold them.
+import { parentPort, workerData } from 'node:worker_threads';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { typedText, redact } from './text.mjs';
+
+const NL = 10, MAX_LINE = 2 * 1024 * 1024, HEAD = 256 * 1024, CHUNK = 8 * 1024 * 1024, KEEP = 1500;
+const { cutoff = 0 } = workerData ?? {};
+
+const textOf = (c) => typeof c === 'string' ? c : Array.isArray(c) ? c.filter((p) => p && (p.type === 'text' || p.type === 'input_text') && typeof p.text === 'string').map((p) => p.text).join('\n') : '';
+const iso = (t) => { const d = new Date(typeof t === 'number' && t < 1e11 ? t * 1000 : t); return Number.isNaN(+d) ? null : d.toISOString(); };
+
+/** Calls onLine(buffer) for each line that holds one of the needles. Lines over 2 MB are skipped. */
+function eachLine(file, needles, onLine, onHead) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(CHUNK + MAX_LINE);
+    let carry = 0, first = true, skipping = false;
+    for (;;) {
+      const n = fs.readSync(fd, buf, carry, first && onHead ? HEAD : CHUNK, null);
+      const len = carry + n;
+      if (first && onHead && onHead(buf.subarray(0, len)) === false) return;
+      first = false;
+      let end = n === 0 ? len : buf.lastIndexOf(NL, len - 1) + 1;
+      if (len > 0 && end > 0) {
+        let from = 0;
+        if (skipping) { from = buf.indexOf(NL) + 1; skipping = false; }
+        const region = buf.subarray(from, end);
+        const starts = new Set();
+        for (const needle of needles) {
+          for (let at = region.indexOf(needle); at >= 0;) {
+            const s = at === 0 ? 0 : region.lastIndexOf(NL, at) + 1;
+            let e = region.indexOf(NL, at); if (e < 0) e = region.length;
+            if (!starts.has(s)) { starts.add(s); if (e - s <= MAX_LINE) onLine(region.subarray(s, e)); }
+            at = region.indexOf(needle, e);
+          }
+        }
+      }
+      if (n === 0) return;
+      carry = len - end;
+      if (carry > MAX_LINE) { carry = 0; skipping = true; } else buf.copy(buf, 0, end, len);
+    }
+  } finally { fs.closeSync(fd); }
+}
+
+const B = (s) => Buffer.from(s);
+const TOOL_RESULT = B('"tool_use_id"'), CLAUDE = [B('"type":"user"'), B('"type": "user"'), B('"queued_command"')];
+const CODEX = [B('"role":"user"'), B('"role": "user"'), B('"user_message"')];
+
+function claude(file) {
+  const out = { asks: [], cwd: null, sessionId: path.basename(file, '.jsonl'), at: null, own: false };
+  const head = (b) => {
+    const s = b.toString('utf8', 0, Math.min(b.length, HEAD));
+    out.cwd = /"cwd":\s*"((?:[^"\\]|\\.)*)"/.exec(s)?.[1] ?? null;
+    out.at = /"timestamp":\s*"([^"]+)"/.exec(s)?.[1] ?? null;
+    // Started by a program (claude -p, the SDK): nobody typed in it.
+    if (/"entrypoint":\s*"sdk/.test(s)) return false;
+  };
+  const seen = new Set();
+  const add = (id, t, cwd, text) => {
+    const typed = typedText(text), at = iso(t);
+    if (!typed || !at || +new Date(at) < cutoff || seen.has(id)) return;
+    if (id) seen.add(id);
+    out.asks.push({ t: at, cwd: cwd || out.cwd, uid: id, text: redact(typed).slice(0, KEEP) });
+  };
+  eachLine(file, CLAUDE, (line) => {
+    if (line.includes(TOOL_RESULT)) return;
+    let o; try { o = JSON.parse(line.toString('utf8')); } catch { return; }
+    // Typed while the AI was still working: kept as an attachment, not a user line.
+    if (o.type === 'attachment' && o.attachment?.type === 'queued_command') {
+      const a = o.attachment;
+      if (a.commandMode && a.commandMode !== 'prompt') return;
+      if (a.isMeta || (a.origin && a.origin.kind !== 'human')) return;
+      return add(a.source_uuid ?? o.uuid, a.timestamp ?? o.timestamp, o.cwd, textOf(a.prompt));
+    }
+    if (o.type !== 'user' || !o.message || o.isMeta || o.isSidechain || o.isCompactSummary || o.isVisibleInTranscriptOnly) return;
+    if (o.origin ? o.origin.kind !== 'human' : (o.promptSource === 'system' || o.promptSource === 'sdk' || o.rowSource === 'harness' || (o.turnOrigin?.kind ?? o.turnOrigin) === 'host_synthetic')) return;
+    if (Array.isArray(o.message.content) && o.message.content.some((p) => p?.type === 'tool_result')) return;
+    add(o.uuid, o.timestamp, o.cwd, textOf(o.message.content));
+  }, head);
+  return out;
+}
+
+function codexLines(lines, out) {
+  const seen = new Set();
+  return (raw) => {
+    let o; try { o = JSON.parse(raw); } catch { return; }
+    const p = o.payload ?? o;
+    let text, id = p.id;
+    if (p.type === 'message' && p.role === 'user') text = textOf(p.content);
+    else if (p.type === 'user_message') { text = p.message; id = null; } else return;
+    const at = iso(p.internal_chat_message_metadata_passthrough?.create_time ?? o.timestamp) ?? out.at;
+    const typed = typedText(text);
+    if (!typed || !at || +new Date(at) < cutoff) return;
+    // The same message can be logged twice, as an item and as an event.
+    const key = `${typed.slice(0, 200)}|${Math.floor(+new Date(at) / 5000)}`, prev = `${typed.slice(0, 200)}|${Math.floor(+new Date(at) / 5000) - 1}`;
+    if ((id && seen.has(id)) || seen.has(key) || seen.has(prev)) return;
+    if (id) seen.add(id); seen.add(key);
+    out.asks.push({ t: at, cwd: out.cwd, uid: id, text: redact(typed).slice(0, KEEP) });
+  };
+}
+
+function codexMeta(firstLine, out) {
+  let m; try { m = JSON.parse(firstLine); } catch { return true; }
+  const p = m.payload ?? m;
+  out.cwd = p.cwd ?? null; out.at = p.timestamp ?? m.timestamp ?? null; out.sessionId = p.id ?? p.session_id ?? out.sessionId;
+  // "exec" is a program calling Codex; a thread spawned by another thread was not typed either.
+  if (typeof p.source === 'object' || (p.thread_source && p.thread_source !== 'user')) { out.child = true; return false; }
+  return !(p.source === 'exec' || p.originator === 'codex_exec');
+}
+
+async function codex(file) {
+  const out = { asks: [], cwd: null, sessionId: path.basename(file).replace(/\.jsonl(?:\.zst)?$/, ''), at: null };
+  if (file.endsWith('.zst')) {
+    if (!zlib.createZstdDecompress) return { ...out, unread: true }; // needs Node 22.15
+    let rest = '', first = true, on;
+    const stream = fs.createReadStream(file).pipe(zlib.createZstdDecompress());
+    for await (const chunk of stream) {
+      rest += chunk.toString('latin1'); // latin1 keeps bytes whole across chunks
+      let nl;
+      while ((nl = rest.indexOf('\n')) >= 0) {
+        const line = rest.slice(0, nl); rest = rest.slice(nl + 1);
+        if (first) { first = false; if (!codexMeta(Buffer.from(line, 'latin1').toString('utf8'), out)) { stream.destroy(); return out; } on = codexLines(null, out); } else if (line.length < MAX_LINE && /"role":\s?"user"|"user_message"/.test(line)) on(Buffer.from(line, 'latin1').toString('utf8'));
+      }
+      if (rest.length > MAX_LINE * 2) rest = '';
+    }
+    return out;
+  }
+  const on = codexLines(null, out);
+  eachLine(file, CODEX, (b) => on(b.toString('utf8')), (b) => { const nl = b.indexOf(NL); return codexMeta(b.toString('utf8', 0, nl < 0 ? b.length : nl), out); });
+  return out;
+}
+
+function gemini(file) {
+  const raw = fs.readFileSync(file, 'utf8');
+  const out = { asks: [], cwd: null, sessionId: path.basename(file).replace(/\.jsonl?$/, ''), at: null };
+  if (path.basename(file) === 'history.jsonl') { // Antigravity: one line per thing typed
+    for (const line of raw.split('\n')) {
+      let o; try { o = JSON.parse(line); } catch { continue; }
+      const at = iso(o.timestamp), typed = o.type === 'slash_command' ? '' : typedText(o.display);
+      if (typed && at && +new Date(at) >= cutoff) out.asks.push({ t: at, cwd: o.workspace?.replace(/^file:\/\//, ''), sessionId: o.conversationId ?? `agy-${at.slice(0, 10)}`, text: redact(typed).slice(0, KEEP) });
+    }
+    return out;
+  }
+  const items = [];
+  if (file.endsWith('.jsonl')) { for (const l of raw.split('\n')) { try { items.push(JSON.parse(l)); } catch { /* broken line */ } } } else { try { const o = JSON.parse(raw); out.sessionId = o.sessionId ?? out.sessionId; out.at = o.startTime; items.push(...(Array.isArray(o) ? o : o.messages ?? [])); } catch { /* broken file */ } }
+  try { out.cwd = fs.readFileSync(path.join(path.dirname(file), '..', '.project_root'), 'utf8').trim(); } catch { /* older versions do not say */ }
+  for (const m of items) {
+    if (m.type !== 'user' && m.role !== 'user') continue;
+    const c = m.content ?? m.parts;
+    const at = iso(m.timestamp) ?? out.at, typed = typedText(typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p?.text ?? '').join('\n') : m.message ?? '');
+    if (typed && at && +new Date(at) >= cutoff) out.asks.push({ t: at, cwd: out.cwd, uid: m.id, text: redact(typed).slice(0, KEEP) });
+  }
+  return out;
+}
+
+export const readers = { claude, codex, gemini };
+parentPort?.on('message', async ({ i, engine, file }) => {
+  let r; try { r = await readers[engine](file); } catch { r = { asks: [], failed: true }; }
+  parentPort.postMessage({ i, ...r });
+});

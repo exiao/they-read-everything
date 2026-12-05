@@ -1,0 +1,19 @@
+#!/usr/bin/env node
+// node server.mjs [--sample] [--data <home folder with the chats>] [--days 30] [--port 4173] [--no-open]
+import { parseArgs } from 'node:util';
+import { spawn } from 'node:child_process';
+import { createGame } from './server/game.mjs';
+import { killAll } from './server/engines.mjs';
+
+const { values: o } = parseArgs({ options: { sample: { type: 'boolean' }, data: { type: 'string' }, days: { type: 'string', default: '30' }, port: { type: 'string', default: '4747' }, 'no-open': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } } });
+if (o.help) {
+  console.log('node server.mjs\n  --sample       a made-up month instead of your own chats\n  --data <dir>   read the chats in another home folder\n  --days 30      how far back to read\n  --port 4747\n  --no-open      do not open the browser');
+  process.exit(0);
+}
+const game = await createGame({ sample: o.sample, dataHome: o.data, days: Math.min(365, Math.max(1, parseInt(o.days, 10) || 30)), port: parseInt(o.port, 10) || 0 });
+console.log(`The team is in:  ${game.url}\nStop with Ctrl+C.`);
+if (!o['no-open']) { const [cmd, args] = process.platform === 'darwin' ? ['open', [game.url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', game.url]] : ['xdg-open', [game.url]]; spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); }
+
+let closing = false;
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, async () => { if (closing) process.exit(1); closing = true; await Promise.race([game.close(), new Promise((r) => setTimeout(r, 2000))]); process.exit(0); });
+process.on('exit', killAll); // nothing it started outlives it

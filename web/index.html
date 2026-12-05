@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1a1423">
+<title>The Team</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%231a1423' d='M1 0h6v1h1v6H7v1H1V7H0V1h1z'/%3E%3Cpath fill='%23ffd275' d='M2 2h4v1H2zM2 4h1v2H2zM5 4h1v2H5zM3 5h2v1H3z'/%3E%3C/svg%3E">
+<link rel="preload" href="./ui/fonts/figtree.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<canvas id="room" tabindex="0" role="application" aria-label="The studio. Arrow keys to walk, Enter to talk."></canvas>
+<div id="ui">
+  <div id="hud" hidden>
+    <div id="left">
+      <div id="corner"></div>
+      <p id="scan" aria-live="off"></p>
+      <ul id="tray"></ul>
+    </div>
+    <div id="ladder"></div>
+    <div id="next"></div>
+  </div>
+  <div id="caption" aria-live="polite"></div>
+  <main id="panel"></main>
+  <div id="viewer"></div>
+  <p id="toast" role="status"></p>
+</div>
+<noscript>This game needs JavaScript.</noscript>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
