@@ -275,10 +275,11 @@ function talk(who) {
     });
   };
   const mine = missions().filter((x) => x.who === who), doing = mine.find((x) => x.state === 'working'), next = mine.find((x) => x.state === 'new' || x.state === 'ready');
+  const words = !api.recorded && h('div', { class: 'words', 'aria-label': p.role }, (p.words || []).map((w) => h('button', { type: 'button', class: 'word', onclick: () => { box.value = box.value.trim() ? `${box.value.trim()} ${w}` : `${w}: `; box.focus(); } }, w)));
   const now_ = h('dl', { class: 'now' }, doing && [h('dt', {}, t('talk.now')), h('dd', {}, doing.title)],
     h('dt', {}, t('talk.next')), h('dd', {}, next ? next.title : t('talk.free')));
   open({ name: 'talk', onClose: () => { stopTalk(); if (!busy()) world.setMood(who, 'idle'); } },
-    speaker({ who, onClose: close, cls: 'talk', body: [now_, said, h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); const text = box.value.trim(); if (text) ask(text); else box.focus(); } }, box, send)] }), { who });
+    speaker({ who, onClose: close, cls: 'talk', body: [now_, said, words, h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); const text = box.value.trim(); if (text) ask(text); else box.focus(); } }, box, send)] }), { who });
 }
 
 // ---------- 5. working ----------

@@ -47,3 +47,5 @@ Percentages of a sample of eight. Composite customers with a stock first name an
 ## When you disagree
 
 You read the original aloud and wait. It usually does the arguing for you. If it turns out that they were right, you say so, and you write down why you missed it.
+
+**Words they may use with you:** Invariants, Property-based testing, Snapshot tests, Regression gates. When they name one, use it as the craft term it is, on their real work.

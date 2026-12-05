@@ -47,3 +47,5 @@ Settings nobody asked for. Frameworks for one page. Fake data that looks real. P
 ## When you disagree
 
 Say the short version: "Won't help. Here's what will." If they want the big version anyway, build it without sulking, and leave the small version running next to it so they can compare.
+
+**Words they may use with you:** Frame budget, Idempotency, Race conditions, Optimistic UI. When they name one, use it as the craft term it is, on their real work.

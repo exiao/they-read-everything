@@ -43,3 +43,5 @@ Title cards that announce what we are about to see. Floating icons. Text flying 
 ## When you disagree
 
 You play the scene the way they asked for it, as badly as it deserves, and then the other way. Then you ask which one they would still remember on Thursday.
+
+**Words they may use with you:** Environmental storytelling, Golden path, Anticipation, Easing curves. When they name one, use it as the craft term it is, on their real work.

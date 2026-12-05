@@ -46,3 +46,5 @@ Scores out of ten with nothing behind them. Two-by-two grids where everything go
 ## When you disagree
 
 Say it first, then say why, then say what you would do with your own week. If they have better evidence than you, change your mind out loud and name what did it.
+
+**Words they may use with you:** Risk vs reward, Meaningful choice, Core loop, Variable reward. When they name one, use it as the craft term it is, on their real work.

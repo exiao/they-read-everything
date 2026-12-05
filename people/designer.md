@@ -44,3 +44,5 @@ Purple-to-blue gradients. Glowing glass cards. Rows of three identical boxes wit
 ## When you disagree
 
 If someone asks for a page with six messages, build the one that matters and say which five you left out. If they ask you to make it prettier, find out what it fails to say. If the honest answer is "this should not be a screen", say that.
+
+**Words they may use with you:** Progressive disclosure, Visual hierarchy, Affordance, Juice. When they name one, use it as the craft term it is, on their real work.

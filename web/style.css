@@ -301,3 +301,6 @@ body[data-view] .callout { display: none; }
   .log-read, .logbook[data-reading] .log-read { display: block; }
   .log-back { display: none; }
 }
+.words { display: flex; flex-wrap: wrap; gap: 6px; }
+.word { min-height: 36px; padding: 6px 10px; border: 2px solid #e2d3b4; background: var(--card); font-size: 14px; font-weight: 650; line-height: 1.2; cursor: pointer; }
+.word:hover, .word:focus-visible { background: #fff; }
