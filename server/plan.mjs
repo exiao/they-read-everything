@@ -9,7 +9,7 @@ import { THING } from './cast.mjs';
 
 
 /** One sentence. */
-export const oneSentence = (s) => (speech(s, 600).split(/(?<=[.?!])\s+/)[0] || '').trim(); // one sentence: what they will make
+export const oneSentence = (s) => (speech(s, 600).split(/(?<=[.?!]["”’)]?)\s+/)[0] || '').trim(); // one sentence: what they will make
 
 /** At most two questions, each with two or three short answers. Anything else is dropped. */
 export function checkQuestions(raw) {

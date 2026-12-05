@@ -203,7 +203,7 @@ function showCard(m) {
 
 // ---------- 4. plan ----------
 /** A plan is one sentence (as the server cuts it; recordings too). */
-const short = (s) => (s.split(/(?<=[.?!])\s+/)[0] || '').trim();
+const short = (s) => (s.split(/(?<=[.?!]["”’)]?)\s+/)[0] || '').trim();
 
 function kickoff(m) {
   m.state = 'planning';
@@ -219,9 +219,9 @@ function kickoff(m) {
     h('div', { class: 'options', role: 'radiogroup', 'aria-label': q.text }, (q.options || []).slice(0, 3).map((o) => h('button', { type: 'button', role: 'radio', class: 'option', 'aria-checked': 'false',
       onclick: (e) => { answers[q.id] = o; for (const b of e.currentTarget.parentElement.children) b.setAttribute('aria-checked', String(b === e.currentTarget)); ready(); } }, o)))))); ready(); };
   const stopPlan = api.plan(m.id, (event, d) => {
-    if (event === 'delta') { dots.remove(); if (!/[.?!]\s/.test(line.text + ' ')) line.append((d.text || '').replace(/([.?!])\s[\s\S]*$/, '$1')); } // one sentence: nothing past its end shows
+    if (event === 'delta') { /* the plan shows once, whole: the server's one sentence on done */ }
     else if (event === 'questions') ask(Array.isArray(d) ? d : d.questions || []);
-    else if (event === 'done') { // the server's final two sentences replace whatever streamed past them
+    else if (event === 'done') { // the server's one sentence, shown whole
       dots.remove(); line.end(); planned = true; ready();
       const plan = short(d.plan || d.text || '');
       if (plan && plan.trim() !== line.text.trim()) { const f = speech(plan); line.el.replaceWith(f.el); f.finish(); }
