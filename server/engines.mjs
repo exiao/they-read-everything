@@ -13,10 +13,12 @@ const DIRS = [...(process.env.PATH ?? '').split(path.delimiter), path.join(os.ho
 const exts = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
 export function which(name) { for (const d of DIRS) for (const e of exts) { const p = path.join(d, name + e); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* next */ } } return null; }
 
-/** A child must not think it runs inside another agent, and gets none of that agent's settings. */
-export function cleanEnv(env = process.env) {
+/** A child gets only what it needs to run and to find its own sign-in, never the other keys in the player's shell. */
+const BASIC = /^(?:HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|TMPDIR|TEMP|TMP|XDG_\w+|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR)|CLAUDE_CONFIG_DIR|CODEX_HOME)$/i;
+const OWN = { claude: /^ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)$/, codex: /^(?:OPENAI|CODEX)_API_KEY$/, gemini: /^(?:GEMINI|GOOGLE)_API_KEY$/ };
+export function cleanEnv(env = process.env, id = null) {
   const out = {};
-  for (const [k, v] of Object.entries(env)) if (!/^(?:CLAUDECODE$|CLAUDE_|CODEX_(?!HOME$)|GEMINI_CLI|ANTIGRAVITY_|AI_AGENT$|TEAM_)/.test(k) || k === 'CLAUDE_CONFIG_DIR') out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (BASIC.test(k) || OWN[id]?.test(k)) out[k] = v;
   out.PATH = [...new Set(DIRS)].filter(Boolean).join(path.delimiter);
   return out;
 }
@@ -94,11 +96,12 @@ const ADAPTERS = {
     folders: true,
     start({ job, system, prompt, cwd, tools, readDirs }) {
       const extra = ['--disable', 'apps', '--disable', 'plugins', '--disable', 'skill_search', '--disable', 'multi_agent', '--disable', 'memories', '--disable', 'browser_use', '--disable', 'computer_use', '--disable', 'image_generation'];
-      const args = ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-C', cwd, '-c', `model_reasoning_effort="${EFFORT[job]}"`, '-c', 'web_search="disabled"', ...extra];
+      const args = ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-C', cwd, '-c', `model_reasoning_effort="${EFFORT[job]}"`, '-c', 'web_search="disabled"', '-c', 'shell_environment_policy.inherit="core"', ...extra];
       if (tools === 'make') {
         // "-s workspace-write" lets the shell read the whole disk, so this uses a permission profile instead:
         // write the work folder, read system basics and one allowed project folder, no network, no secrets files.
         const fsRules = { ':minimal': 'read', ':project_roots': { '.': 'write' } };
+        for (const d of new Set(['/tmp', '/private/tmp', os.tmpdir(), abs(os.tmpdir())])) if (!abs(cwd).startsWith(abs(d) + path.sep)) fsRules[d] = 'none'; // other programs keep private files there
         for (const d of readDirs.map(abs)) { fsRules[d] = 'read'; for (const f of SECRET_FILES) fsRules[`${d}/**/${f}`] = 'none'; }
         const toml = (v) => typeof v === 'string' ? JSON.stringify(v) : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(',')}}`;
         args.push('-c', 'default_permissions="team"', '-c', `permissions.team.filesystem=${toml(fsRules)}`);
@@ -153,7 +156,7 @@ export async function run({ id, job = 'talk', system, prompt, cwd, tools = 'none
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ambition-team-')), systemFile = path.join(tmp, 'system.md');
     fs.writeFileSync(systemFile, system, { mode: 0o600 });
     const { cmd, args, input, cwd: dir, plain } = a.start({ job, systemFile, system, prompt, cwd, tools, readDirs: a.folders ? readDirs : [] });
-    const p = startProcess(cmd, args, { cwd: dir, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = startProcess(cmd, args, { cwd: dir, env: cleanEnv(process.env, id), stdio: ['pipe', 'pipe', 'pipe'] });
     const s = { text: '', final: '', error: null, done: false };
     let buf = '', err = '', ended = false, why = null;
     const end = (fn, v) => { if (ended) return; ended = true; clearTimeout(timer); fs.rmSync(tmp, { recursive: true, force: true }); signal?.removeEventListener('abort', stop); fn(v); };

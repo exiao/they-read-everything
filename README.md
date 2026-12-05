@@ -31,7 +31,7 @@ Options: `--days 30`, `--port 4747`, `--no-open`, `--data <home folder>` to read
 | Project folders | Only when you leave the switch on, one folder for one job, read only, never `.env` or keys. Gemini cannot be held to one folder, so it gets the text of matching files instead. |
 | Keeps | `~/.ambition-team`: the reading, what you taught them, the made things. Delete it to start over. |
 | Writes elsewhere | Only "Take the team to your own AI": six skills, listed first. It never replaces a file it did not write. |
-| Made pages | Run in a sealed frame from a second port, with no network and no way to reach the game. |
+| Made pages | Run in a sealed frame from a second port, with ordinary network requests blocked and no way to reach the game. Pages that name WebRTC or frames are refused. That is a strong fence, not a perfect one. |
 
 Uses your own plan: one reading and six quick fact checks a day, then one job for each thing you ask for.
 

@@ -71,9 +71,10 @@ export function countFacts(asks, sessions, groups) {
   const yours = sessions.filter((s) => s.asks);
   if (!asks.length) return { facts: [], counts: { sessions: 0, asks: 0 }, projects: [] };
 
+  // Two folders with one name: nobody can say which is meant, so neither is read.
   const pm = new Map();
-  for (const a of asks) { const p = pm.get(a.project) ?? { name: a.project, path: null, ids: new Set(), asks: 0 }; p.path ??= a.path; p.ids.add(a.sessionId); p.asks++; pm.set(a.project, p); }
-  const projects = [...pm.values()].map(({ ids, ...p }) => ({ ...p, sessions: ids.size })).sort((a, b) => b.asks - a.asks);
+  for (const a of asks) { const p = pm.get(a.project) ?? { name: a.project, path: null, ids: new Set(), asks: 0 }; if (p.path && a.path && a.path !== p.path) p.mixed = true; p.path ??= a.path; p.ids.add(a.sessionId); p.asks++; pm.set(a.project, p); }
+  const projects = [...pm.values()].map(({ ids, mixed, ...p }) => ({ ...p, path: mixed ? null : p.path, sessions: ids.size })).sort((a, b) => b.asks - a.asks);
   const named = projects.filter((p) => !['scratch', 'your home folder', 'somewhere', 'home'].includes(p.name));
   const top = named[0];
   if (top) add('investor', top.asks > asks.length * 0.3 ? `${num(top.asks)} of the ${num(asks.length)} things you typed were about ${top.name}.` : `You typed ${num(asks.length)} things into ${num(named.length)} projects. The most went to ${top.name}.`);

@@ -100,8 +100,9 @@ test('stopping a job stops everything it started', async () => {
   await assert.rejects(run({ id: 'nothing', signal: ctl.signal }), { code: 'missing' });
 });
 test('a child agent does not inherit the marks of this one', () => {
-  const e = cleanEnv({ CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', CODEX_THREAD_ID: 'x', CODEX_HOME: '/c', HOME: '/h', TEAM_HOME: '/t' });
+  const e = cleanEnv({ CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', CODEX_THREAD_ID: 'x', CODEX_HOME: '/c', HOME: '/h', TEAM_HOME: '/t', STRIPE_SECRET_KEY: 'x', GITHUB_TOKEN: 'x', OPENAI_API_KEY: 'x' });
   assert.deepEqual(Object.keys(e).sort(), ['CODEX_HOME', 'HOME', 'PATH']);
+  assert.deepEqual(Object.keys(cleanEnv({ OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x' }, 'codex')).sort(), ['OPENAI_API_KEY', 'PATH']);
 });
 
 test('a redo that fails leaves the version they had', async () => {
@@ -125,4 +126,19 @@ test('answers that carry the file inside', () => {
   assert.equal(fileFromAnswer('ok\n<<<FILE index.html\n<p>a</p>\nFILE>>>\nDONE {"summary":"s"}', 'index.html'), '<p>a</p>');
   assert.equal(fileFromAnswer('ok\n```html\n<p>b</p>\n```', 'index.html'), '<p>b</p>');
   assert.equal(doneLine('DONE {bad\nDONE {"summary":"s","rulesUsed":[1]}').summary, 's');
+});
+
+test('two folders with the same name are never read as one', async () => {
+  const { countFacts } = await import('../server/facts.mjs');
+  const ask = (id, p) => ({ id, t: '2026-12-01T10:00:00Z', engine: 'claude', project: 'dashboard', path: p, sessionId: id, text: 'fix the chart on it', form: 'words' });
+  const of = (...l) => countFacts(l, l.map((a) => ({ id: a.id, asks: 1 })), l.map((a) => ({ asks: [a] }))).projects[0].path;
+  assert.equal(of(ask('1', '/a/dashboard'), ask('2', '/b/dashboard')), null);
+  assert.equal(of(ask('1', '/a/dashboard'), ask('2', '/a/dashboard')), '/a/dashboard');
+});
+test('links a maker leaves are removed, and pages with a way out are named', async () => {
+  const { dropLinks, WAY_OUT } = await import('../server/make.mjs');
+  const h = fakeHome(); h.put('secret.txt', 'no'); h.put('v1/a/ok.md', 'yes');
+  fs.symlinkSync(path.join(h.home, 'secret.txt'), path.join(h.home, 'v1/a/work.md')); dropLinks(path.join(h.home, 'v1'));
+  assert.deepEqual(fs.readdirSync(path.join(h.home, 'v1/a')), ['ok.md']); assert.ok(fs.existsSync(path.join(h.home, 'secret.txt')));
+  assert.ok(WAY_OUT.test('new RTCPeerConnection()')); assert.ok(!WAY_OUT.test('<canvas></canvas><script>draw()</script>'));
 });

@@ -15,6 +15,10 @@ const THREE = fileURLToPath(new URL('./vendor/three.module.js', import.meta.url)
 const PUBLIC = ['id', 'who', 'format', 'dim', 'title', 'state', 'version', 'from', 'madeAt', 'seconds', 'engine', 'rulesUsed', 'summary', 'kept', 'error', 'project', 'readProject'];
 
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
+/** A maker with a shell could leave a link to a file outside its folder. Links never stay. */
+export function dropLinks(dir) { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isSymbolicLink()) fs.unlinkSync(p); else if (e.isDirectory()) dropLinks(p); } }
+// The browser's sealed frame does not cover these ways out, so a page that names one is not opened.
+export const WAY_OUT = /RTC(?:PeerConnection|DataChannel)|\bsrcdoc\b|createElement(?:NS)?\([^)]*iframe|<iframe/i;
 const letters = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 const SECRETISH = /^\.|secret|credential|password|\.(?:pem|key|p12)$|^id_(?:rsa|ed25519)/i;
@@ -171,6 +175,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
           // The thinking itself is not shown to anyone, but its length is.
           onThink: (n) => { thought += n; if (Date.now() - lastSay > 20000 && thought > 200) say(`Thinking. About ${(Math.round(thought * 0.75 / 50) * 50).toLocaleString('en-GB')} words so far.`); },
         });
+        dropLinks(cwd);
         if (!files) { const got = fileFromAnswer(r.text, f.file); if (got) fs.writeFileSync(out, got); }
         return doneLine(r.text);
       };
@@ -181,6 +186,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         emit(w, 'file', { name: f.file, bytes: Buffer.byteLength(text) });
         if (w.format === 'words') return text.trim().length < 40 ? ['The text is almost empty.'] : [];
         if (w.format === 'labels') return checkLabels(text, source).problems;
+        if (WAY_OUT.test(text)) return ['It uses WebRTC or a frame, which is not allowed. Take it out.'];
         if (!hasChrome()) return /<\/(?:html|body|script)>/i.test(text) ? [] : ['The file stops in the middle.'];
         const r = await checkPage(madeUrl(w.id, w.version, f.file), w.format);
         if (r.shot) { fs.writeFileSync(path.join(cwd, 'shot.jpg'), r.shot); w.shot = true; }
@@ -202,7 +208,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         const r = checkLabels(readText(out) ?? '', source, true);
         if (!r.data || r.data.rows.length < 4) throw new Error(r.problems[0] ?? 'Nothing real was sorted.');
         writeJson(out, r.data);
-      } else if (problems.some((x) => /not written|empty|stops in the middle|must all be set|froze|same picture/.test(x))) throw new Error(problems[0]);
+      } else if (problems.some((x) => /not written|not allowed|empty|stops in the middle|must all be set|froze|same picture/.test(x))) throw new Error(problems[0]);
       w.problems = problems.slice(0, 8);
 
       w.film = false;
