@@ -63,6 +63,7 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
     actors.push(a); byId[p.id] = a;
   }
   const player = byId.player, team = actors.filter((a) => a !== player);
+  const kitty = { id: 'cat', x: 243, y: 212, present: true, bub: null, bubUntil: 0, bubAt: 0, find: false }, talkers = [...actors, kitty]; // it sleeps on the rug and can say something
   const lamps = room.LIGHTS; for (const l of lamps) { l.on = 0; l.goal = 0; }
 
   // things sorted by the line where they touch the floor
@@ -216,16 +217,18 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
   }
   let gathered = false;
   function disperse() { gathered = false; attention = null; team.forEach(async (a, i) => { if (!a.present) return; const t = take(a); await wait(i * 220); if (!stillAt(a, t)) return; await toDesk(a); if (stillAt(a, t)) free(a, 3 + a.phase); }); }
-  async function approach(id, { carry } = {}) {
-    const a = await ready(id); if (!a || a === player) return; const t = take(a); if (carry !== undefined) lift(a, carry);
+  async function approach(id, { carry, quick } = {}) {
+    const a = await ready(id); if (!a || a === player) return; const t = take(a); for (const b of actors) if (b.mood !== 'working') b.bub = null; // whoever was talking lets them through
+    if (carry !== undefined) lift(a, carry);
     if (portrait() && !focusOn) look(a, 5);
     for (let i = 0; i < 6 && stillAt(a, t); i++) {
       const px = player.x, py = player.y, [x, y, d] = beside(player, a);
-      if (Math.hypot(a.x - x, a.y - y) > 3) await go(a, x, y, { dir: d, speed: 66 });
+      if (Math.hypot(a.x - x, a.y - y) > 3) await go(a, x, y, { dir: d, speed: quick ? 118 : 72 });
       if (!stillAt(a, t)) return; if (Math.hypot(player.x - px, player.y - py) < 10 && !player.moving) break; if (player.moving) await wait(120);
     }
     if (!stillAt(a, t)) return; face(a, player.x, player.y); if (!player.moving) face(player, a.x, a.y); attention = null; free(a, focusOn === id ? Infinity : 25);
   }
+  function hold(id, thumb) { const a = byId[id]; if (!a) return; if (thumb) lift(a, thumb); else a.carry = null; }
   function lift(a, thumb) { // put a thing in someone's hands
     const f = typeof thumb === 'string' && !isUrl(thumb) ? thumb : thumb?.format || 'page'; if (thumb && thumb.thumb !== undefined) thumb = thumb.thumb;
     const set = (src) => { const pic = shrink(src, 16, 12, f), g = mk(20, 16); R(g, 0, 0, 20, 16, P.ink); R(g, 1, 1, 18, 14, P.white); g.drawImage(pic, 2, 2); a.carry = g.canvas; }; set(picture(thumb, (im) => a.carry && set(im)));
@@ -233,7 +236,7 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
   async function handOff(fromId, toId, thumb) {
     const a = await ready(fromId), b = await ready(toId); if (!a || !b || a === b) return; const t = take(a), tb = b === player ? -1 : take(b);
     lift(a, thumb); if (portrait()) look(a, 12); if (b !== player && !b.atDesk) stop(b);
-    const [x, y, d] = beside(b, a); await go(a, x, y, { dir: d, speed: 60 }); if (!stillAt(a, t)) { a.carry = null; return; }
+    let x, y, d; for (let i = 0; i < 3; i++) { [x, y, d] = beside(b, a); if (await go(a, x, y, { dir: d, speed: a === player ? 130 : 84 }) || a !== player) break; } if (!stillAt(a, t)) { a.carry = null; return; }
     face(a, b.x, b.y); face(b, a.x, a.y); await wait(260); b.carry = a.carry; a.carry = null; burst(b.x, b.y - 22); gesture(a, FRAME.proud, 1, 1, 0.7); await wait(700); attention = null;
     if (b !== player) { if (b.tok === tb) { if (b.atDesk) wait(1600).then(() => { b.carry = null; b.dir = D; }); else toDesk(b); free(b, 4); } } else wait(1200).then(() => { player.carry = null; });
     if (stillAt(a, t)) { if (a.mood === 'working') a.mood = 'idle'; free(a, 0.6); }
@@ -244,7 +247,7 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
     else if (mood === 'proud') { a.hop = now; gesture(a, FRAME.proud, 1, 1, 1.5); } else if (mood === 'sorry') gesture(a, FRAME.sorry, 1, 1, 2.6); else if (mood === 'thinking') gesture(a, FRAME.think, 1, 1, 1e9);
     if (mood !== 'working' && a.owned && a.holdUntil === Infinity && focusOn !== id && !gathered) free(a, 6);
   }
-  function say(id, str, { ms } = {}) { const a = byId[id]; if (!a) return; if (!str) { a.bub = null; return; } a.bub = bubble(str); a.bubAt = now; a.bubUntil = now + (ms || 1400 + Math.min(60, String(str).length) * 60) / 1000; }
+  function say(id, str, { ms } = {}) { const a = byId[id] || (id === 'cat' ? kitty : null); if (!a) return; if (!str) { a.bub = null; return; } a.bub = bubble(str); a.bubAt = now; a.bubUntil = now + (ms || 1400 + Math.min(60, String(str).length) * 60) / 1000; }
   let chatN = 0;
   async function chat(ida, idb, lines = []) {
     const a = await ready(ida), b = await ready(idb); if (!a || !b || a === b) return; const n = ++chatN, ta = a === player ? 0 : take(a), tb = b === player ? 0 : take(b), on = () => !dead && n === chatN && (a === player || a.tok === ta) && (b === player || b.tok === tb);
@@ -256,9 +259,9 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
   async function movePlayerTo(id) {
     await bringPlayer(); const a = byId[id]; let x, y, d = -1;
     if (a && a !== player) { if (!a.present) return; if (a.mood === 'working' && a.desk) [x, y, d] = [a.desk.front[0], a.desk.front[1], U]; else { a.holdUntil = Math.max(a.holdUntil, now + 12); if (!a.owned) take(a); free(a, 12); if (!a.atDesk) stop(a); [x, y, d] = beside(a, player); } }
-    else if (SPOTS[id]) { [x, y] = SPOTS[id].at; d = SPOTS[id].box[1] > 100 ? D : U; if (id === 'coffee') d = U; }
+    else if (SPOTS[id]) { [x, y] = SPOTS[id].at; d = SPOTS[id].box[1] > 100 ? D : U; if (id === 'coffee') d = U; if (id === 'cat') { d = LT; catUp = now; burst(246, 168); } }
     else { const s = shown.find((q) => q.id === id); if (!s) return; if (s.waiting) { const who = team.find((q) => q.desk && Math.hypot(q.desk.seat[0] - s.x, q.desk.seat[1] - s.y) < 40); [x, y] = who ? who.desk.front : [s.x, s.y + 40]; } else { x = s.x + s.w / 2; y = s.y > 40 || s.obj ? 104 : 88; } d = U; }
-    attention = null; if (Math.hypot(player.x - x, player.y - y) > 3) await go(player, x, y, { dir: d }); if (a) { face(player, a.x, a.y); if (a.mood !== 'working') face(a, player.x, player.y); }
+    attention = null; if (Math.hypot(player.x - x, player.y - y) > 3) await go(player, x, y, { dir: d, speed: 126 }); if (a) { face(player, a.x, a.y); if (a.mood !== 'working') face(a, player.x, player.y); }
   }
   function focus(id, opt = {}) {
     const was = focusOn; focusOn = id || null; inset = opt.inset || null; attention = null; if (was && was !== id && byId[was] && byId[was].mood !== 'working' && byId[was] !== player) free(byId[was], 3);
@@ -313,7 +316,6 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
     let best = null; for (const a of team) if (a.present && a.alpha > 0.5 && x > a.x - 13 && x < a.x + 13 && y > a.y - 40 && y < a.y + 4 && (!best || a.y > best.y)) best = a;
     const thing = shown.find((s) => x >= s.x - 3 && x <= s.x + s.w + 3 && y >= s.y - 3 && y <= s.y + s.h + 3); // whichever of the two stands in front
     if (best && !(thing?.obj && thing.base > best.y)) return { kind: 'person', id: best.id }; if (thing) return { kind: 'work', id: thing.id };
-    if (x > 228 && x < 260 && y > 164 && y < 184) return { kind: 'spot', id: 'cat' };
     for (const id in SPOTS) { const b = SPOTS[id].box; if (x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3]) return { kind: 'spot', id }; }
     for (const a of team) if (a.desk && a.present && Math.abs(x - a.desk.seat[0]) < 34 && y > a.desk.seat[1] - 8 && y < a.desk.seat[1] + 22) return { kind: 'person', id: a.id };
     return { kind: 'floor', id: null };
@@ -321,16 +323,16 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
   function nearest(r) {
     let b = null, bd = r; for (let i = 0; i < team.length; i++) { const a = team[i]; if (!a.present) continue; const d = Math.hypot(a.x - player.x, (a.y - player.y) * 0.9) - (a.atDesk ? 4 : 0); if (d < bd) { bd = d; b = a.near || (a.near = { kind: 'person', id: a.id, a }); } }
     if (b) return b; for (let i = 0; i < shown.length; i++) { const s = shown[i], d = Math.hypot(s.x + s.w / 2 - player.x, s.y + s.h - player.y + 20); if (d < bd) { bd = d; b = s.near || (s.near = { kind: 'work', id: s.id, s }); } }
-    if (b) return b; if (Math.hypot(SPOTS.door.at[0] - player.x, SPOTS.door.at[1] - player.y) < 20) return DOORNEAR; return null;
+    if (b) return b; if (Math.hypot(SPOTS.door.at[0] - player.x, SPOTS.door.at[1] - player.y) < 20) return DOORNEAR; if (Math.hypot(SPOTS.cat.at[0] - player.x, SPOTS.cat.at[1] - player.y) < 26) return CATNEAR; return null;
   }
-  const DOORNEAR = { kind: 'spot', id: 'door' };
+  const DOORNEAR = { kind: 'spot', id: 'door' }, CATNEAR = { kind: 'spot', id: 'cat' };
   let catUp = -9; const stroll = (x, y) => { if (player.present && !focusOn) { attention = null; go(player, x, Math.max(y, 82)); } };
   const onDown = (e) => { if (e.button) return; const [x, y] = toWorld(e), h = hit(x, y); drag = { h, x: e.clientX, y: e.clientY, moved: false, at: now }; if (h.kind === 'floor') stroll(x, y); canvas.setPointerCapture?.(e.pointerId); };
   const onMove = (e) => {
     const [x, y] = toWorld(e); if (!drag) { const h = e.pointerType === 'mouse' ? hit(x, y) : null; hover = h && h.kind === 'person' ? byId[h.id] : null; canvas.style.cursor = h && h.kind !== 'floor' ? 'pointer' : 'default'; return; }
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 12) drag.moved = true; if (drag.h.kind === 'floor' && drag.moved && now - drag.at > 0.14) { drag.at = now; stroll(x, y); }
   };
-  const onUp = () => { const d = drag; drag = null; if (!d || (d.moved && d.h.kind !== 'floor')) return; if (d.h.id === 'cat') catUp = now; else if (d.h.kind === 'spot') stroll(...SPOTS[d.h.id].at); if (!(d.moved && d.h.kind === 'floor')) emit('tap', { kind: d.h.kind, id: d.h.id }); };
+  const onUp = () => { const d = drag; drag = null; if (!d || (d.moved && d.h.kind !== 'floor')) return; if (d.h.id === 'cat') { catUp = now; burst(246, 168); say('cat', pick(['Mrrp.', 'Prrr.', 'Mrow?']), { ms: 1600 }); stroll(...SPOTS.cat.at); } else if (d.h.kind === 'spot') stroll(...SPOTS[d.h.id].at); if (!(d.moved && d.h.kind === 'floor')) emit('tap', { kind: d.h.kind, id: d.h.id }); };
   const onCancel = () => { drag = null; };
   canvas.style.touchAction = 'none'; canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointermove', onMove); canvas.addEventListener('pointerup', onUp); canvas.addEventListener('pointercancel', onCancel);
   addEventListener('keydown', onKey); addEventListener('keyup', onKeyUp); addEventListener('blur', onBlur);
@@ -347,6 +349,7 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
   }
   function step(dt) {
     for (let i = timers.length - 1; i >= 0; i--) if (timers[i].at <= now) { const t = timers[i]; timers[i] = timers[timers.length - 1]; timers.pop(); t.res(); }
+    if (kitty.bub && now > kitty.bubUntil) kitty.bub = null;
     for (let i = 0; i < actors.length; i++) {
       const a = actors[i]; if (a.present && !a.hidden && a.alpha < 1) a.alpha = Math.min(1, a.alpha + dt * 4);
       if (a.path) {
@@ -419,7 +422,7 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
     if (player.present && !focusOn) { g.globalAlpha = 0.34 * player.alpha; put(ring, player.x - 15, player.y - 8, 30, 14); g.globalAlpha = 1; }
     if (near && near.a) { g.globalAlpha = 0.75; put(ring, near.a.x - 15, near.a.y - 8, 30, 14); g.globalAlpha = 1; }
     for (let i = 0; i < order.length; i++) {
-      const o = order[i]; if (o.kind === 1) drawActor(o); else if (o.kind === 0) put(o.c, o.x, o.y, o.w, o.h); else if (o.kind === 2) drawThing(o); else put(cat[now - catUp < 1.6 ? 2 : Math.floor(now * 0.8 * calm) & 1], o.x, o.y, 26, 16);
+      const o = order[i]; if (o.kind === 1) drawActor(o); else if (o.kind === 0) put(o.c, o.x, o.y, o.w, o.h); else if (o.kind === 2) drawThing(o); else put(cat[now - catUp < 2.4 || kitty.find ? 2 : Math.floor(now * 0.8 * calm) & 1], o.x, o.y, 26, 16);
     }
     for (let i = 0; i < 12; i++) { const on = calm ? Math.sin(now * (2 + (i % 5)) + i * 2.1) > 0 : i & 1; if (on && lightsOn) fill(5 + (i % 2) * 4, 153 + Math.floor(i / 2) * 6, 1, 1, LED[i % 3]); }
     // light over everything
@@ -450,15 +453,25 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
       const a = team[i]; if (!a.present || a.bub || a.alpha < 1) continue; const b = badges[a.mood]; if (!b || a.mood === 'working' && a.moving) continue; const y = a.y - 55 - (a.id === 'investor' || a.id === 'storyteller' ? 2 : 0) + (a.mood === 'alert' ? -Math.abs(Math.sin(now * 4)) * 3 * calm : 0);
       put(b, a.x - 7, y, 14, 16); if (a.mood === 'working' || a.mood === 'thinking') for (let j = 0; j < 3; j++) { const on = Math.floor(now * 3.2 * calm) % 4 > j || !calm; fill(a.x - 4 + j * 3, y + 5, 2, 2, on ? (a.mood === 'working' ? P.coral : P.navyL) : P.sand); }
     }
+    if (kitty.find && !kitty.bub && badges.alert) put(badges.alert, 236, 149 - Math.abs(Math.sin(now * 4)) * 3 * calm, 14, 16);
     if (near && !near.a) { const x = near.s ? near.s.x + near.s.w / 2 : DOOR.x + 16, y = (near.s ? near.s.y : DOOR.y) - 8 - Math.abs(Math.sin(now * 4)) * 2 * calm; for (let i = 0; i < 4; i++) fill(x - 4 + i, y + i, 8 - i * 2, 1, P.gold); }
     let n = 0; const m = Math.round(8 * dpr); // speech, at its own fixed size, kept on screen
-    for (let i = 0; i < actors.length; i++) {
-      const a = actors[i], b = a.bub; if (!b || !a.present) continue; const hx = ox + a.x * s, hy = oy + (a.y - 43) * s; if (hx < -40 * s || hx > vw + 40 * s) continue;
-      const w = b.w * bs, h = b.h * bs, pop = calm ? Math.max(0, 1 - (now - a.bubAt) * 8) : 0, hold = clamp((a.bubUntil - now) * 6, 0, 1); let X = clamp(Math.round(hx - w / 2), m, Math.max(m, vw - w - m)), Y = Math.max(m, Math.round(hy - h - 5 * bs + pop * 4 * bs));
-      for (let j = 0; j < n; j++) { const k = j * 4; if (X < boxes[k] + boxes[k + 2] && X + w > boxes[k] && Y < boxes[k + 1] + boxes[k + 3] && Y + h > boxes[k + 1]) { Y = Math.max(m, boxes[k + 1] - h - 3 * bs); } }
-      if (n < 16) { const k = n++ * 4; boxes[k] = X; boxes[k + 1] = Y; boxes[k + 2] = w; boxes[k + 3] = h; }
+    talkers.sort((p, q) => q.bubAt - p.bubAt); // the newest is always readable; an older one that would lie under it waits
+    for (let i = 0; i < talkers.length; i++) {
+      const a = talkers[i], b = a.bub; if (!b || !a.present) continue; const hx = ox + a.x * s, hy = oy + (a.y - 43) * s; if (hx < -40 * s || hx > vw + 40 * s) continue;
+      const w = b.w * bs, h = b.h * bs, pop = calm ? Math.max(0, 1 - (now - a.bubAt) * 8) : 0, hold = clamp((a.bubUntil - now) * 6, 0, 1), X = clamp(Math.round(hx - w / 2), m, Math.max(m, vw - w - m)), Y = Math.max(m, Math.round(hy - h - 5 * bs + pop * 4 * bs));
+      let under = false; for (let j = 0; j < n; j++) { const k = j * 4; if (X < boxes[k] + boxes[k + 2] && X + w > boxes[k] && Y < boxes[k + 1] + boxes[k + 3] && Y + h + 5 * bs > boxes[k + 1]) under = true; } if (under) continue;
+      const k = n++ * 4; boxes[k] = X; boxes[k + 1] = Y; boxes[k + 2] = w; boxes[k + 3] = h;
       g.globalAlpha = hold * (1 - pop * 0.7); g.drawImage(b.c, X, Y, b.c.width * bs, b.c.height * bs); const tx = clamp(Math.round(hx - 4 * bs), X + 4 * bs, X + w - 13 * bs); g.drawImage(tail(), tx, Y + h - 2 * bs, 9 * bs, 6 * bs); g.globalAlpha = 1;
     }
+  }
+
+  /** The whole room as one picture, for keeping. */
+  function still(w = 1200, h = 720) {
+    const bubs = new Map(talkers.map((t) => [t, t.bub])); talkers.forEach((t) => { t.bub = null; }); const keep = { vw, vh, ox, oy, s: cam.s, x: cam.x };
+    canvas.width = vw = w; canvas.height = vh = h; ctx.imageSmoothingEnabled = false; cam.s = 2; cam.x = 272; ox = Math.round(w / 2 - 272 * 2); oy = Math.round(h - (RH + 8) * 2); paint();
+    const out = document.createElement('canvas'); out.width = w; out.height = h; out.getContext('2d').drawImage(canvas, 0, 0);
+    ({ vw, vh, ox, oy } = keep); cam.s = keep.s; cam.x = keep.x; canvas.width = vw; canvas.height = vh; resize(); bubs.forEach((b, t) => { t.bub = b; }); paint(); return out;
   }
 
   // ---------- run ----------
@@ -470,7 +483,8 @@ export function createWorld(canvas, { people = [], reducedMotion = false } = {})
 
   const world = {
     on(name, f) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(f); return () => listeners.get(name).delete(f); },
-    arrive, gather, disperse, approach, handOff, setMood, say, chat, setWork, movePlayerTo, focus, settle, setLights,
+    arrive, gather, disperse, approach, handOff, hold, still,
+    cat(on) { kitty.find = !!on; }, catPicture: () => cat[2], setMood, say, chat, setWork, movePlayerTo, focus, settle, setLights,
     setDaylight(v) { v = clamp(+v || 0, 0, 1); dayGoal = v; if (!daySet || reducedMotion) { day = v; daySet = true; } dirty = true; },
     setDoorSign(on) { if (!on) { sign = null; return; } const g = mk(24, 16); L(g, 4, 4, 12, 0, P.ink2); L(g, 12, 0, 20, 4, P.ink2); R(g, 0, 4, 24, 12, P.ink); R(g, 1, 5, 22, 10, P.gold); R(g, 4, 7, 15, 2, P.woodD); R(g, 4, 11, 10, 1, P.woodD); L(g, 16, 11, 20, 11, P.coral); R(g, 18, 10, 1, 3, P.coral); sign = g.canvas; },
     destroy() {

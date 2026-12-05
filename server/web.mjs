@@ -30,8 +30,29 @@ export function fileIn(root, urlPath) {
   } catch { return null; }
 }
 
-export function sendFile(req, res, file, headers = {}) {
-  const size = fs.statSync(file).size, h = { 'content-type': TYPE[path.extname(file)], 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', ...headers };
+/**
+ * A file that the AI made, or null. Its shell can put a link or a pipe where a file should be, and the server has no fence:
+ * only a plain file with one name counts, opened so that it cannot be swapped for a link in between.
+ */
+export function openMade(dir, name, max = 4e8) {
+  let fd = null;
+  try {
+    const at = fs.lstatSync(path.join(dir, name));
+    if (!at.isFile() || at.nlink > 1 || at.size > max) return null;
+    fd = fs.openSync(path.join(dir, name), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const st = fs.fstatSync(fd);
+    if (st.ino === at.ino && st.isFile() && st.nlink === 1) return { fd, size: st.size };
+  } catch { /* below */ }
+  if (fd !== null) fs.closeSync(fd);
+  return null;
+}
+export function readMade(dir, name) { const m = openMade(dir, name); if (!m) return null; try { return fs.readFileSync(m.fd); } finally { fs.closeSync(m.fd); } }
+/** Writes beside made files: never through something that was planted there. */
+export function putMade(dir, name, data) { const f = path.join(dir, name); fs.rmSync(f, { recursive: true, force: true }); fs.writeFileSync(f, data, { flag: 'wx' }); }
+
+/** made: { fd, size } from openMade, streamed instead of the path, so that what was checked is what is sent. */
+export function sendFile(req, res, file, headers = {}, made = null) {
+  const size = made?.size ?? fs.statSync(file).size, h = { 'content-type': TYPE[path.extname(file)], 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', ...headers };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
   let from = 0, to = size - 1, code = 200;
   if (m && (m[1] || m[2])) { // video players ask for pieces
@@ -40,8 +61,8 @@ export function sendFile(req, res, file, headers = {}) {
     code = 206; h['content-range'] = `bytes ${from}-${to}/${size}`;
   }
   res.writeHead(code, { ...h, 'content-length': size ? to - from + 1 : 0 });
-  if (req.method === 'HEAD' || !size) return res.end();
-  fs.createReadStream(file, { start: from, end: to }).on('error', () => res.destroy()).pipe(res);
+  if (req.method === 'HEAD' || !size) { if (made) fs.closeSync(made.fd); return res.end(); }
+  fs.createReadStream(made ? null : file, { ...(made && { fd: made.fd }), start: from, end: to }).on('error', () => res.destroy()).pipe(res);
 }
 
 export function sse(req, res) {

@@ -8,9 +8,9 @@ const DAY = 864e5, CAP_MS = 20000;
 const ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
 
 /** Every chat file changed since `since`, per engine. Listing only: fast enough for the opening screen. */
-export function listLogs(home, since = 0) {
+export function listLogs(home, since = 0, skip = []) {
   const files = [];
-  const add = (engine, file) => { try { const s = fs.statSync(file); if (s.mtimeMs >= since) files.push({ engine, file, size: s.size, mtime: s.mtimeMs }); } catch { /* gone */ } };
+  const add = (engine, file) => { if (skip.includes(engine)) return; try { const s = fs.statSync(file); if (s.mtimeMs >= since) files.push({ engine, file, size: s.size, mtime: s.mtimeMs }); } catch { /* gone */ } };
   for (const d of ls(path.join(home, '.claude/projects'))) {
     if (!d.isDirectory()) continue; // only the top level: subagents/ and tool-results/ sit below it
     for (const f of ls(path.join(home, '.claude/projects', d.name))) if (f.isFile() && f.name.endsWith('.jsonl') && !f.name.startsWith('agent-')) add('claude', path.join(home, '.claude/projects', d.name, f.name));
@@ -30,7 +30,7 @@ export function projectFinder(home, sample = null) {
     if (sample) { // made-up folders that ship with the game
       if (cwd === sample.home) return { name: 'home', path: null };
       const dir = path.join(home, path.relative(sample.home, cwd));
-      return { name: path.basename(cwd), path: dir.startsWith(home + path.sep) && fs.existsSync(dir) ? dir : null };
+      return { name: path.basename(cwd), path: dir.startsWith(home + path.sep) && fs.existsSync(dir) ? dir : null, git: true };
     }
     let dir = cwd.replace(/[/\\]\.(?:claude|codex)[/\\]worktrees[/\\][^/\\]+.*$/, '');
     const moved = /[/\\]\.codex[/\\]worktrees[/\\][^/\\]+[/\\]([^/\\]+)/.exec(cwd);
@@ -42,8 +42,10 @@ export function projectFinder(home, sample = null) {
       dir = d; break;
     }
     const name = tooWide(dir) ? (dir === home || dir === real ? 'your home folder' : path.basename(dir)) : moved && dir === cwd ? moved[1] : path.basename(dir);
-    let ok = false; try { ok = !tooWide(dir) && fs.statSync(dir).isDirectory(); } catch { /* moved or deleted */ }
-    return { name: name || 'somewhere', path: ok ? dir : null };
+    // Settings, keys and programs' own data sit in hidden folders and in Library: those are never a project.
+    const hidden = path.relative(dir.startsWith(real) ? real : '/', dir).split(path.sep).some((x) => x.startsWith('.') || x === 'Library' || x === 'AppData');
+    let ok = false, git = false; try { ok = !hidden && !tooWide(dir) && fs.statSync(dir).isDirectory(); git = fs.existsSync(path.join(dir, '.git')); } catch { /* moved or deleted */ }
+    return { name: name || 'somewhere', path: ok ? dir : null, git };
   };
   return (cwd) => { if (!cwd) return { name: 'somewhere', path: null }; let r = cache.get(cwd); if (!r) cache.set(cwd, r = find(cwd)); return r; };
 }
@@ -52,9 +54,9 @@ export function projectFinder(home, sample = null) {
  * Reads everything in parallel, newest first, for 20 seconds at most.
  * `sample` {home, now}: the bundled month. Its dates are old, so "now" is its own.
  */
-export async function scanLogs({ home, days = 30, sample = null, onProgress = () => {}, capMs = CAP_MS, threads = Math.max(2, Math.min(8, os.cpus().length - 2)) }) {
+export async function scanLogs({ home, days = 30, sample = null, skip = [], signal, onProgress = () => {}, capMs = CAP_MS, threads = Math.max(2, Math.min(8, os.cpus().length - 2)) }) {
   const started = Date.now(), cutoff = sample ? 0 : started - days * DAY;
-  const files = listLogs(home, cutoff).sort((a, b) => b.mtime - a.mtime);
+  const files = listLogs(home, cutoff, skip).sort((a, b) => b.mtime - a.mtime);
   const p = { files: 0, totalFiles: files.length, sessions: 0, asks: 0 };
   onProgress({ ...p });
   const project = projectFinder(home, sample);
@@ -73,7 +75,7 @@ export async function scanLogs({ home, days = 30, sample = null, onProgress = ()
     if (f.file.endsWith('history.jsonl')) {
       for (const id of new Set(mine.map((a) => a.sessionId))) { const l = mine.filter((a) => a.sessionId === id); sessions.push({ id, engine: f.engine, at: l[0].t, project: project(l[0].cwd).name, asks: l.length }); }
     } else if (mine.length || at) sessions.push({ id: r.sessionId, engine: f.engine, at, project: proj.name, asks: mine.length });
-    for (const a of mine) { const pr = project(a.cwd ?? r.cwd); asks.push({ t: a.t, engine: f.engine, project: pr.name, path: pr.path, sessionId: a.sessionId ?? r.sessionId, text: a.text }); }
+    for (const a of mine) { const pr = project(a.cwd ?? r.cwd); asks.push({ t: a.t, engine: f.engine, project: pr.name, path: pr.path, git: !!pr.git, sessionId: a.sessionId ?? r.sessionId, file: f.file, text: a.text, ...(a.pasted && { pasted: a.pasted }) }); }
   };
 
   await new Promise((resolve) => {
@@ -81,7 +83,7 @@ export async function scanLogs({ home, days = 30, sample = null, onProgress = ()
     const pool = [];
     let busy = 0, last = 0;
     const finish = () => { if (stopped) return; stopped = true; clearTimeout(timer); Promise.all(pool.map((w) => w.terminate())).then(resolve); };
-    const timer = setTimeout(finish, capMs);
+    const timer = setTimeout(finish, capMs); signal?.addEventListener('abort', finish);
     const give = (w) => { if (next >= files.length) { if (!busy) finish(); return; } busy++; const i = next++; w.postMessage({ i, engine: files[i].engine, file: files[i].file }); };
     for (let n = 0; n < Math.min(threads, files.length); n++) {
       const w = new Worker(new URL('./scan-worker.mjs', import.meta.url), { workerData: { cutoff } });
@@ -91,8 +93,24 @@ export async function scanLogs({ home, days = 30, sample = null, onProgress = ()
     }
   });
   asks.sort((a, b) => (a.t < b.t ? -1 : 1));
+  // Two folders with one name are two projects. The busiest keeps the name, the others get the folder above in theirs.
+  const n = new Map(); for (const a of asks) if (a.path) n.set(a.path, (n.get(a.path) ?? 0) + 1);
+  const owner = new Map(); for (const a of asks) if (a.path && !(n.get(owner.get(a.project)) >= n.get(a.path))) owner.set(a.project, a.path);
+  for (const a of asks) if (a.path && owner.get(a.project) !== a.path) a.project = `${path.basename(path.dirname(a.path))}/${path.basename(a.path)}`;
   asks.forEach((a, i) => { a.id = `m${i + 1}`; });
   onProgress({ ...p });
   const now = sample ? sample.now ?? asks.at(-1)?.t : new Date().toISOString();
   return { asks, sessions, now, covered: { files: p.files, totalFiles: files.length, unread, ms: Date.now() - started, all: p.files === files.length && !unread } };
+}
+
+/** What the AI said just before these messages, read from the chat itself, for the few that somebody is about to quote. */
+export async function aiTurns(list) {
+  const files = new Map(); for (const a of list) if (a.file) files.set(a.file, [...(files.get(a.file) ?? []), a]);
+  const out = new Map();
+  await Promise.all([...files].map(([file, l]) => new Promise((done) => {
+    const w = new Worker(new URL('./scan-worker.mjs', import.meta.url)), end = () => { clearTimeout(timer); w.terminate().then(done, done); }, timer = setTimeout(end, 8000);
+    w.on('message', (r) => { r.turns.forEach((x, i) => out.set(l[i].id, x)); end(); }); w.on('error', end);
+    w.postMessage({ engine: l[0].engine, file, at: l.map((a) => ({ t: a.t, quote: a.quote ?? '' })) });
+  })));
+  return out;
 }

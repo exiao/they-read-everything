@@ -5,15 +5,17 @@ import { createLiveApi } from './ui/api-live.js';
 import { createRecordedApi } from './ui/api-recorded.js';
 import { loadCopy, t } from './ui/copy.js';
 import { h, $, wait, reduced, speech, cut, clock, num, icon } from './ui/dom.js';
-import { PEOPLE, person, TAKES, biggerThan, ownIdea } from './ui/people.js';
-import { button, speaker, plain, receipt, receiptsList, offerBox, makeButton, rules, mine, sayBox, textArea, command, engineChoice } from './ui/panels.js';
+import { PEOPLE, person, TAKES, LADDER, biggerThan, ownIdea } from './ui/people.js';
+import { button, speaker, plain, receipt, found, why, offerBox, makeButton, rules, mine, sayBox, textArea, command, engineChoice, copyText, flash } from './ui/panels.js';
 import * as hud from './ui/hud.js';
 import { portrait, paint, logo } from './ui/portraits.js';
 import { renderWork } from './ui/viewer.js';
 import { thumb } from './ui/thumb.js';
 
 const params = new URLSearchParams(location.search);
-const token = params.get('k');
+// The key is in the address once. After that it stays in this tab, not in the history.
+const token = params.get('k') || (() => { try { return sessionStorage.getItem('team.k'); } catch { return null; } })();
+if (params.has('k')) try { sessionStorage.setItem('team.k', token); const p = new URLSearchParams(params); p.delete('k'); history.replaceState(null, '', location.pathname + (p.size ? `?${p}` : '')); } catch { /* then it stays in the address */ }
 const live = !!token && !params.has('sample');
 
 const S = {
@@ -23,7 +25,8 @@ const S = {
   here: new Set(), // who has come in
   heard: new Set(), seen: new Set(recall('seen')),
   jobs: new Map(), talks: {}, drafts: {}, memory: {},
-  view: null, coming: null, kitDone: recall('kit').length > 0, touched: Date.now(),
+  view: null, coming: null, carry: null, kitDone: recall('kit').length > 0, ownDone: false, ended: recall('ended').length > 0, hinted: recall('hinted').length > 0,
+  lines: [], lineAt: 0, met: 0, touched: Date.now(),
 };
 let api, world, stopScan = () => {};
 const el = { hud: $('#hud'), corner: $('#corner'), ladder: $('#ladder'), tray: $('#tray'), scan: $('#scan'), next: $('#next'), caption: $('#caption'), panel: $('#panel'), viewer: $('#viewer'), toast: $('#toast'), room: $('#room') };
@@ -37,7 +40,7 @@ const settle = (p, ms = 7000) => Promise.race([Promise.resolve(p).catch(() => {}
 const jobs = () => [...S.jobs.values()];
 const running = (j) => ['queued', 'working', 'rendering'].includes(j.state);
 const busyJob = (who) => jobs().find((j) => j.who === who && running(j));
-const waitingJob = (who) => jobs().find((j) => (!who || j.who === who) && j.state === 'ready' && !j.seen);
+const waitingJob = (who) => { const l = jobs().filter((j) => (!who || j.who === who) && j.state === 'ready' && !j.seen); return l.find((j) => !j.later) || l[0]; };
 const failedJob = (who) => jobs().find((j) => (!who || j.who === who) && j.state === 'failed');
 const unheard = (who) => S.findings.find((f) => (!who || f.who === who) && !S.heard.has(f.id));
 const made = () => new Set(jobs().filter((j) => j.work || j.prev).map((j) => (j.format === 'labels' ? 'words' : j.format)));
@@ -56,6 +59,7 @@ function toast(text, ms = 2600) {
 
 // ---------- opening and closing the one thing on screen ----------
 function open(view, node, { who = null, focus = '[data-main]', full = false } = {}) {
+  if (S.arriving) { node.classList.add('arriving'); setTimeout(() => node.classList.remove('arriving'), 500); } // it came to you: the tap you were just making is not an answer to it
   S.view?.onClose?.();
   S.view = { ...view, who };
   const box = full ? el.viewer : el.panel;
@@ -87,7 +91,7 @@ function close() {
   delete document.body.dataset.view;
   world.focus(null);
   el.room.focus({ preventScroll: true });
-  if (S.phase === 'room' && !S.hinted) { S.hinted = true; toast(t(matchMedia('(pointer: coarse)').matches ? 'room.hint' : 'room.hint.keys'), 6500); }
+  if (S.phase === 'room' && !S.hinted) { S.hinted = true; remember('hinted', ['yes']); toast(t(matchMedia('(pointer: coarse)').matches ? 'room.hint' : 'room.hint.keys'), 6500); }
   S.touched = Date.now();
   refresh();
 }
@@ -112,8 +116,13 @@ async function opening() {
   const pick = async (id) => {
     S.engine = id;
     draw();
-    $('.engine[aria-checked=true]')?.focus();
+    $(`[role=radio][data-id=${id}]`)?.focus();
     try { await api.setEngine(id); } catch (e) { toast(e.message); }
+  };
+  const read = async (id, on) => {
+    try { const r = await api.reads(id, on); S.engines = r.engines; S.hasRead = r.hasRead; } catch (e) { toast(e.message); }
+    draw();
+    $(`[role=checkbox][data-id=${id}]`)?.focus();
   };
   const draw = () => {
     const line = S.hasRead ? 'open.line.back' : S.sample ? 'open.line.sample' : 'open.line';
@@ -121,7 +130,7 @@ async function opening() {
       h('h1', { class: 'logo' }, h('span', { class: 'sr-only' }, t('title')), logo(t('title'))),
       h('p', { class: 'lead' }, t(any ? line : 'err.noengine.title')),
       !any && h('p', {}, t('err.noengine')),
-      !S.sample || any ? engineChoice({ engines: S.engines, chosen: S.engine, onPick: pick }) : null,
+      any && !api.recorded && engineChoice({ engines: S.engines, chosen: S.engine, onPick: pick, onRead: !S.sample && read }),
       any ? button(t(S.hasRead ? 'open.start.back' : 'open.start'), () => enter(), { kind: 'primary wide', 'data-main': true })
         : button(t('err.again'), opening, { kind: 'primary wide', 'data-main': true }),
       any && h('p', { class: 'small' }, t(api.recorded ? 'open.private.recorded' : S.sample ? 'open.private.sample' : 'open.private')),
@@ -129,6 +138,15 @@ async function opening() {
     open({ name: 'opening' }, card);
   };
   draw();
+}
+
+// From the made-up month to their own.
+function openOwn() {
+  S.ownDone = true;
+  const go = async (e) => { const b = e.currentTarget; b.disabled = true; try { location.href = (await api.own()).url; } catch (err) { b.disabled = false; toast(err.message); } };
+  open({ name: 'own' }, plain({ title: t('own.title'), onClose: close,
+    body: api.recorded ? [h('p', {}, t('own.recorded')), command(t('own.prompt'))] : h('p', { class: 'speech' }, t('own.line')),
+    actions: api.recorded ? button(t('back'), close, { ic: 'back', 'data-main': true }) : [button(t('own.button'), go, { kind: 'primary', 'data-main': true }), button(t('back'), close, { ic: 'back' })] }));
 }
 
 // The bundled month needs no AI and no logs when its recording is here; otherwise say how to start it.
@@ -224,6 +242,7 @@ async function comeIn(back) {
   if (stale()) return;
   world.disperse();
   S.phase = 'room';
+  api.lines?.().then((l) => { S.lines = l || []; refresh(); }, () => {});
   PEOPLE.forEach((p) => S.here.add(p.id));
   world.setDaylight(0.6);
   S.findings.forEach((f) => !S.heard.has(f.id) && world.setMood(f.who, 'alert'));
@@ -264,10 +283,15 @@ async function argue(stale) {
     if (!done()) await Promise.race([wait(2600), changed().then(() => wait(600))]);
   }
 }
-const bubbles = (text, max = 58) => {
+// One bubble at a time, broken where a sentence ends if it can be.
+const bubbles = (text, max = 60) => {
   const out = [''];
-  for (const w of text.split(/\s+/)) (out.at(-1) + ' ' + w).trim().length > max ? out.push(w) : (out[out.length - 1] = (out.at(-1) + ' ' + w).trim());
-  return out.slice(0, 3);
+  for (const s of text.match(/[^.?!]+[.?!]*["\u201d]?\s*/g) || [text]) {
+    if ((out.at(-1) + s).trim().length <= max) { out[out.length - 1] += s; continue; }
+    if (out.at(-1)) out.push('');
+    for (const w of s.trim().split(/\s+/)) (out.at(-1) + w).length > max ? out.push(w + ' ') : (out[out.length - 1] += w + ' ');
+  }
+  return out.map((x) => x.trim()).filter(Boolean).slice(0, 4);
 };
 
 function nothingToSay() {
@@ -302,12 +326,12 @@ function serverGone(again, e) {
 
 // ---------- the room ----------
 async function comeOver(who, then, opts) {
-  if (S.coming || S.view) return;
+  if (S.coming || S.view || S.carry) return;
   S.coming = who;
   refresh();
-  await settle(world.approach(who, opts));
+  await settle(world.approach(who, { ...opts, quick: S.met++ > 0 }));
   S.coming = null;
-  if (!S.view && !S.walking) then(); // a player on their way to someone else is not stopped
+  if (!S.view && !S.walking && !S.carry) { S.arriving = true; then(); S.arriving = false; } // a player on their way to someone else is not stopped
   refresh();
 }
 let going = 0;
@@ -323,7 +347,8 @@ async function goTo(who, then) {
 
 function visit(who) {
   if (!S.here.has(who)) return;
-  const j = waitingJob(who) || busyJob(who) || failedJob(who);
+  if (S.carry) { const l = S.carry.list.filter((x) => x.who === who); if (l.length) return l.length === 1 ? give(l[0].format, who) : whichForm(l); }
+  const w = waitingJob(who), j = (w && !w.later && w) || busyJob(who) || failedJob(who); // what they put off waits on the desk and in the list
   if (j) return openJob(j);
   const f = unheard(who);
   if (f && S.phase === 'room') return openFinding(f);
@@ -340,17 +365,21 @@ function next() {
   const go = (who, then) => ({ who, go: () => goTo(who, then) });
   const name = (w) => person(w).name;
   const ready = waitingJob(), bad = failedJob(), f = unheard(), busy = jobs().filter(running);
+  const cat = { pic: h('span', { class: 'next-icon cat' }, catFace()), text: t('next.cat'), go: () => goTo('cat', openCat) };
   if (S.coming) return { text: t('next.coming', { name: name(S.coming) }), ...go(S.coming, () => {}) };
-  if (ready) return { text: t('next.ready', { name: name(ready.who) }), ...go(ready.who, () => handover(ready)) };
+  if (ready && !ready.later) return { text: t('next.ready', { name: name(ready.who) }), ...go(ready.who, () => handover(ready)) };
   if (bad) return { text: t('next.failed', { name: name(bad.who) }), ...go(bad.who, () => openFailed(bad)) };
   if (f && !busyJob(f.who)) return { text: t('next.finding', { name: name(f.who) }), ...go(f.who, () => openFinding(f)) };
+  if (ready) return { text: t('next.ready', { name: name(ready.who) }), ...go(ready.who, () => handover(ready)) };
   const free = PEOPLE.filter((p) => !busyJob(p.id));
   const fresh = free.find((p) => !S.talks[p.id]?.length) || free[0];
+  if (busy.length && S.lineAt < Math.min(3, S.lines.length)) return cat;
   if (busy.length && fresh) return { text: t('next.working', { name: name(busy[0].who), other: fresh.name }), ...go(fresh.id, () => visit(fresh.id)) };
   if (!fresh) return { text: t('next.watch', { name: name(busy[0].who) }), ...go(busy[0].who, () => openJob(busy[0])) }; // all six at work
-  if (kept().length && !S.kitDone) return { who: null, text: t('next.kit'), go: openKit };
-  const grow = kept().find((j) => (api.biggerFrom ? api.biggerFrom(j.id) : biggerThan(j.format)).length && !jobs().some((x) => x.from === j.id));
-  if (grow) return { who: grow.who, text: t('next.kept', { title: `“${cut(grow.title, 22)}”` }), go: () => openViewer(grow, 'bigger') };
+  if (S.sample && kept().length && !S.ownDone) return { who: null, text: t('own.title'), go: openOwn };
+  if (!S.sample && kept().length && !S.kitDone) return { who: null, text: t('next.kit'), go: openKit };
+  const grow = kept().find((j) => (api.biggerFrom ? api.biggerFrom(j.id) : biggerThan(j.format)).some((f) => f !== 'labels') && !jobs().some((x) => x.from === j.id));
+  if (grow) return { who: grow.who, text: t('next.kept', { title: `“${cut(grow.title, 22)}”` }), go: () => pickUp(grow) };
   return { text: t('next.ask', { name: fresh.name }), ...go(fresh.id, () => visit(fresh.id)) };
 }
 
@@ -368,13 +397,14 @@ function refresh() {
     document.body.dataset.phase = S.phase;
     draw(el.corner, [
       h('button', { type: 'button', class: 'tag', onclick: openEngines }, t('hud.using', { engine: engineLabel(S.engine) })),
-      S.sample ? h('span', { class: 'tag flat' }, t('hud.sample')) : '',
+      S.sample ? h('button', { type: 'button', class: 'tag flat', onclick: openOwn }, t('hud.sample')) : '',
       kept().length && S.phase === 'room' ? h('button', { type: 'button', class: 'tag', onclick: openKit }, icon('door'), t('next.kit')) : '']);
-    draw(el.ladder, [S.phase === 'room' ? hud.ladder(made()) : '']);
+    draw(el.ladder, [S.phase === 'room' ? hud.ladder(made(), openShelf) : '']);
     draw(el.tray, hud.tray(jobs().filter((j) => running(j) || j.state === 'failed' || (j.state === 'ready' && !j.seen)).slice(-4), (j) => S.jobs.has(j.id) && openJob(S.jobs.get(j.id))));
     const reading = S.phase === 'reading' && !S.scan.over;
     el.scan.hidden = !reading;
-    draw(el.next, [S.phase === 'room' && !S.view ? hud.nextButton({ ...next(), go: () => next().go() }) : '']);
+    draw(el.next, [S.phase !== 'room' || S.view || S.walking === 'all' ? '' : S.carry ? hud.carrying(S.carry.list, (f, who) => give(f, who), putDown) : hud.nextButton({ ...next(), go: () => next().go() })]);
+    world.cat?.(S.phase === 'room' && S.lineAt < S.lines.length && !S.lineAt && jobs().some(running));
     tick();
   });
 }
@@ -385,15 +415,16 @@ function tick() {
     if (j && !['ready', 'failed'].includes(j.state)) n.textContent = clock(hud.elapsed(j));
   }
   if (S.phase === 'room') world.setDaylight(Math.min(0.95, 0.55 + (Date.now() - S.scan.startedAt) / 3.6e6));
-  if (S.phase !== 'room' || S.view || S.coming || S.walking) return;
+  if (S.phase !== 'room' || S.view || S.coming || S.walking || S.carry) return;
   // Left alone, the room comes to you: first finished work, then bad news, then what nobody has told you yet.
   const idle = Date.now() - S.touched;
   const ready = waitingJob(), bad = failedJob();
   const f = S.findings.find((x) => !S.heard.has(x.id) && !x.offered && !busyJob(x.who));
-  if (ready && !ready.offered && idle > 1500) { ready.offered = true; comeOver(ready.who, () => ready.state === 'ready' && !ready.seen && handover(ready), { carry: pictureOf(ready) }); }
+  if (!S.ended && !S.ending && idle > 2500 && (!ready || ready.later) && LADDER.every((x) => made().has(x))) ending();
+  else if (ready && !ready.offered && idle > 1500) { ready.offered = true; comeOver(ready.who, () => ready.state === 'ready' && !ready.seen && handover(ready), { carry: pictureOf(ready) }); }
   else if (bad && !bad.offered && idle > 2500) { bad.offered = true; comeOver(bad.who, () => bad.state === 'failed' && openFailed(bad)); }
   else if (f && idle > 9000) { f.offered = true; comeOver(f.who, () => !S.heard.has(f.id) && openFinding(f)); }
-  else if (!f && idle > 14000 && S.chatter.length) overhear();
+  else if (!f && idle > 9000 && S.chatter.length) overhear();
 }
 async function overhear() {
   const c = S.chatter.shift();
@@ -405,40 +436,52 @@ async function overhear() {
 // ---------- 3. the finding ----------
 // No folder switch for an AI that is not allowed into folders.
 const reads = (o) => (api.recorded || S.engines.find((e) => e.id === S.engine)?.readsFolders === false ? { ...o, projectPath: null } : o);
-function openFinding(f, step = 'told') {
-  const done = step === 'why';
+function openFinding(f, again = false) {
   if (!S.heard.has(f.id)) { S.heard.add(f.id); api.heard?.(f.id).catch(() => {}); }
   if (!busyJob(f.who)) world.setMood(f.who, 'idle');
-  const wrong = button(t('find.wrong'), () => openWrong(f));
-  const receipts = f.evidence?.length > 1 && button(t('find.receipts'), () => openReceipts(f, step));
   const o = f.offer && reads({ ...f.offer, who: f.offer.who || f.who });
-  const more = button(t('find.more'), () => openTalk(f.who, null, t('find.more.say')), o ? {} : { kind: 'primary', 'data-main': true });
-  const line = says(done ? o?.line || '' : f.did);
-  open({ name: 'finding' }, speaker({ who: f.who, mood: done ? '' : 'alert', onClose: close,
-    body: done ? receipt(f, { full: true, engineLabel }) : [h('h3', { class: 'told' }, f.title), line.el, receipt(f, { engineLabel })],
-    actions: done ? [o?.line && line.el, o && makeButton(o, (_, readProject) => make({ who: o.who, findingId: f.id, offerId: o.id, readProject }, o)), more, wrong]
-      : [button(t('find.next'), () => openFinding(f, 'why'), { kind: 'primary', 'data-main': true }), receipts, wrong],
+  const line = says(f.did);
+  if (again) line.finish();
+  open({ name: 'finding' }, speaker({ who: f.who, mood: 'alert', onClose: close, cls: 'claim',
+    body: [h('h3', { class: 'told' }, f.title), line.el, receipt(f, { engineLabel })],
+    actions: [o && h('p', { class: 'offer-title' }, o.title), o && makeButton(o, (_, readProject) => make({ who: o.who, findingId: f.id, offerId: o.id, readProject }, o)),
+      button(t('find.more.why'), () => openWhy(f), { kind: 'small' }), button(t('find.wrong'), () => openWrong(f), { kind: 'small' })],
   }), { who: f.who });
 }
-function openReceipts(f, step) {
-  open({ name: 'finding' }, speaker({ who: f.who, onClose: close, body: [h('h3', { class: 'told' }, t('find.receipts.title')), receiptsList(f, engineLabel)],
-    actions: button(t('back'), () => openFinding(f, step), { kind: 'primary', ic: 'back', 'data-main': true }) }), { who: f.who });
+function openWhy(f) {
+  open({ name: 'finding' }, speaker({ who: f.who, onClose: close, body: why(f, engineLabel),
+    actions: [button(t('back'), () => openFinding(f, true), { kind: 'primary', ic: 'back', 'data-main': true }), button(t('find.more'), () => openTalk(f.who, null, t('find.more.say')))] }), { who: f.who });
 }
+// What is true goes to the one who said it. They answer, and the claim comes back put right, or not at all.
 function openWrong(f) {
   let text = '';
-  const send = async () => {
+  const drop = async () => {
     S.findings = S.findings.filter((x) => x !== f);
     world.setMood(f.who, 'sorry');
     setTimeout(() => busyJob(f.who) || world.setMood(f.who, 'idle'), 4000);
     openTalk(f.who, voice(f.who, 'sorry'), null, 'sorry');
-    try { await api.wrong(f.id, text.trim()); delete S.memory[f.who]; } catch (e) { toast(e.message); }
+    try { await api.wrong(f.id); delete S.memory[f.who]; } catch (e) { toast(e.message); }
   };
+  const send = () => (text.trim() && api.correct ? openTalk(f.who, null, text.trim(), null, f) : drop());
   open({ name: 'finding' }, speaker({ who: f.who, onClose: close, body: [says(t('find.wrong.ask')).el, textArea({ hint: t('find.wrong.hint'), onInput: (v) => (text = v) })],
-    actions: [button(t('find.wrong.send'), send, { kind: 'primary' }), button(t('back'), () => openFinding(f, 'why'), { ic: 'back' })] }), { who: f.who, focus: 'textarea' });
+    actions: [button(t('find.wrong.send'), send, { kind: 'primary' }), button(t('back'), () => openFinding(f, true), { ic: 'back' })] }), { who: f.who, focus: 'textarea' });
+}
+
+// ---------- the cat ----------
+// It brings lines they typed in the month. Nobody has written anything about them: they are only theirs.
+function catFace() { const src = world.catPicture(), c = h('canvas', { width: src.width, height: src.height, 'aria-hidden': 'true' }); c.getContext('2d').drawImage(src, 0, 0); return c; }
+function openCat() {
+  const l = S.lines[S.lineAt % (S.lines.length || 1)];
+  if (!l) return;
+  S.lineAt++;
+  world.say('cat', '');
+  open({ name: 'cat' }, plain({ title: t('cat.title'), onClose: close, cls: 'cat-panel', body: found(l, engineLabel), pic: catFace(),
+    actions: [button(t('cat.ask', { name: person(l.who).name }), () => { close(); goTo(l.who, () => openTalk(l.who, null, `${t('cat.say')} “${l.quote}”`)); }, { kind: 'primary', 'data-main': true }),
+      S.lines.length > 1 && button(t('cat.another'), openCat)] }), { who: 'cat' });
 }
 
 // ---------- 4. anyone, any time ----------
-function openTalk(who, first, ask, mood) {
+function openTalk(who, first, ask, mood, about_ = null) {
   const p = person(who);
   const log = (S.talks[who] ||= []);
   const about = () => S.findings.find((x) => x.who === who && !S.heard.has(x.id)) || S.findings.find((x) => x.who === who);
@@ -449,7 +492,7 @@ function openTalk(who, first, ask, mood) {
   const list = h('div', { class: 'log', role: 'log' });
   const under = h('div', { class: 'under' });
   let stop = null;
-  const offer = (o) => offerBox(reads({ ...o, who: o.who || who }), (o2, readProject) => make({ who: o2.who, ...(o2.id ? { offerId: o2.id } : { title: o2.title, brief: o2.brief, format: o2.format }), readProject }, o2));
+  const offer = (o) => offerBox(reads({ ...o, who: o.who || who }), (o2, readProject) => make({ who: o2.who, ...(o2.id ? { offerId: o2.id } : { title: o2.title, brief: o2.brief, format: o2.format }), readProject }, o2), who);
   const bottom = () => { list.parentElement && (list.parentElement.scrollTop = 1e6); };
   const draw = (typeLast) => {
     list.replaceChildren(...log.flatMap((e, i) => {
@@ -464,12 +507,12 @@ function openTalk(who, first, ask, mood) {
     const used = new Set(log.map((e) => e.me));
     const ideas = (api.asks?.(who) || [1, 2, 3].map((n) => voice(who, 'ask' + n))).filter((x) => !used.has(x)).slice(0, last?.offers?.length ? 0 : 3);
     under.replaceChildren(...[
-      !last?.offers?.length && rules(who, S.memory[who]?.rules),
-      h('div', { class: 'asks' }, f && S.phase === 'room' && !last?.offers?.length && button(t(S.heard.has(f.id) ? 'talk.heard' : 'talk.unheard'), () => openFinding(f), { kind: 'small' }), ['signin', 'limit', 'missing'].includes(last?.error) && otherEngines(S.engine, () => say(last.me)), ideas.map((x) => button(x, () => say(x), { kind: 'small' })))].filter(Boolean));
+      !last?.offers?.length && rules(who, S.memory[who]),
+      h('div', { class: 'asks' }, f && S.phase === 'room' && (!last?.offers?.length || last.put) && button(t(S.heard.has(f.id) ? 'talk.heard' : 'talk.unheard'), () => openFinding(f), { kind: 'small' }), ['signin', 'limit', 'missing'].includes(last?.error) && otherEngines(S.engine, () => say(last.me, last.claim)), ideas.map((x) => button(x, () => say(x), { kind: 'small' })))].filter(Boolean));
   };
-  const say = (text) => {
+  const say = (text, claim = null) => {
     stop?.();
-    const entry = { me: text, them: '', offers: [] };
+    const entry = { me: text, them: '', offers: [], claim };
     log.push(entry);
     draw();
     under.replaceChildren();
@@ -499,8 +542,17 @@ function openTalk(who, first, ask, mood) {
       const asked = [...list.querySelectorAll('.mine')].at(-1); // start of the answer stays in view
       if (asked) asked.parentElement.parentElement.scrollTop = asked.offsetTop - 12;
     };
-    stop = api.talk(who, text, (event, d) => {
+    const call = claim ? (on) => api.correct(claim.id, text, on) : (on) => api.talk(who, text, on);
+    stop = call((event, d) => {
       if (over) return;
+      if (event === 'finding') { // the claim, as it stands after what they said
+        S.findings = S.findings.flatMap((x) => (x.id !== claim.id ? [x] : d.finding ? [d.finding] : []));
+        if (d.finding?.offer) { entry.offers.push(d.finding.offer); entry.put = true; }
+        delete S.memory[who];
+      } else if (event === 'rule') {
+        (S.memory[who] ||= { rules: [] }).rules = [...(S.memory[who].rules || []), d];
+        if (d.all) tellAll(who);
+      }
       if (event === 'delta') { dots.remove(); entry.them += d.text; line.append(d.text); bottom(); }
       else if (event === 'offer') entry.offers.push(d.offer || d);
       else if (event === 'done') { if (!entry.them && d.text) { entry.them = d.text; line.append(d.text); } finish(entry.them ? null : t('talk.lost')); }
@@ -517,9 +569,12 @@ function openTalk(who, first, ask, mood) {
   } },
     speaker({ who, mood, onClose: close, cls: 'conversation', body: [list, under], actions: bar }), { who, focus: touch ? null : '.say input' });
   draw(true);
-  if (ask) say(ask);
+  if (ask) say(ask, about_);
   if (!S.memory[who]) api.memory(who).then((m) => { S.memory[who] = m; if (S.view?.list === list && !stop) { asks(); bottom(); } }, () => {});
 }
+
+// What holds for everybody goes round: the next one to write to Margo knows it too.
+function tellAll(who) { for (const p of PEOPLE) if (p.id !== who) delete S.memory[p.id]; aloud(who, t('rule.everyone')); }
 
 // ---------- 5. making things ----------
 // `call` starts the job on the server and is kept, so a failed job can be tried again exactly as asked.
@@ -535,6 +590,7 @@ async function start({ who, format, title, from = null, prev = null, call, line,
   refresh();
   try {
     const r = await call();
+    if (job.stopped) { if (r?.id || prev) api.stop(r?.id || prev.id).catch(() => {}); return job; } // stopped before the program had answered
     S.jobs.delete(job.id);
     if (!r?.id && !prev) throw new Error('No job came back.');
     job.id = r.id || prev.id;
@@ -560,15 +616,19 @@ function follow(job) {
     if (event === 'status') {
       if (d.state === 'failed') { clearTimeout(later); world.say(job.who, ''); return fail(job, d); }
       if (d.state === 'ready') return;
-      if (d.state === 'working' && job.state === 'queued') job.startedAt = Date.now();
+      if (d.state === 'working' && job.state === 'queued' && !job.back) job.startedAt = Date.now();
       job.state = d.state;
       job.error = null;
       if (!job.atDesk && busyJob(job.who) === job) world.setMood(job.who, 'working');
     } else if (event === 'say') {
       job.line = d.text;
+      job.said = [...(job.said || []), d.text].slice(-5);
       // After a reload the whole story replays at once; only the newest line is worth saying.
       clearTimeout(later);
       later = setTimeout(() => { shown = Date.now(); if (S.jobs.get(job.id) === job && job.state !== 'ready' && !S.view?.full) world.say(job.who, cut(d.text, 60), { ms: 4500 }); }, Math.max(150, 1500 - (Date.now() - shown)));
+    } else if (event === 'think') {
+      job.line = voice(job.who, `think${((d.n - 1) % 5) + 1}`);
+      if (Date.now() - shown > 4000 && !S.view?.full) { shown = Date.now(); world.say(job.who, cut(job.line, 60), { ms: 4500 }); }
     } else if (event === 'file') {
       job.files = [...job.files.filter((x) => x.name !== d.name), d];
     } else if (event === 'ready') {
@@ -586,6 +646,7 @@ function finished(job, work) {
   if (S.jobs.get(work.id) !== job && work.id) { S.jobs.delete(job.id); job.id = work.id; S.jobs.set(job.id, job); }
   world.setMood(job.who, 'done');
   hang();
+  if (work.shared && !job.back) tellAll(job.who);
   if (S.view?.job === job) handover(job);
 }
 function fail(job, e) {
@@ -593,9 +654,12 @@ function fail(job, e) {
   world.setMood(job.who, 'sorry');
   if (S.view?.job === job) openFailed(job);
   refresh();
+  // A redo that failed after the page was opened again: the version they had is still there.
+  if (!job.prev && !api.recorded) api.work().then((l) => { const w = (l || []).find((x) => x.id === job.id); if (w?.state === 'ready') job.prev = { ...job, work: w, state: 'ready', seen: true, error: null, prev: null }; }, () => {});
 }
 async function stopJob(job) {
   job.stopFollowing?.();
+  job.stopped = true;
   S.jobs.delete(job.id);
   if (job.prev) S.jobs.set(job.prev.id, job.prev);
   if (!busyJob(job.who)) world.setMood(job.who, 'idle');
@@ -611,16 +675,17 @@ const pictureOf = (job) => job.work?.thumb || (job.drawn ||= thumb(job)); // a r
 
 function openWorking(job) {
   const p = person(job.who);
-  const line = h('p', { class: 'speech' }); // what they are really doing, as they say it
+  const line = h('p', { class: 'speech' }), before = h('ol', { class: 'said' }); // what they are really doing, as they say it
   const files = h('ul', { class: 'files' });
   const update = () => {
     line.textContent = job.state === 'working' && !job.line ? voice(job.who, 'onit') : hud.jobLine(job);
+    before.replaceChildren(...(job.said || []).filter((x) => x !== job.line).slice(-3).map((x) => h('li', {}, x)));
     files.replaceChildren(...job.files.slice(-3).map((f) => h('li', {}, t('work.file', { file: f.name }), f.bytes ? h('span', { class: 'tnum' }, ` ${Math.max(1, Math.round(f.bytes / 1024))} KB`) : '')));
   };
   update();
   const real = api.realSeconds?.(job.id);
   open({ name: 'working', job, update }, speaker({ who: job.who, onClose: close,
-    body: [line, h('div', { class: 'desk' }, h('p', { class: 'desk-title' }, h('span', { class: 'chip' }, t('format.' + job.format)), job.title, h('span', { class: 'job-time', 'data-job': job.id }, clock(hud.elapsed(job)))), files, real && h('p', { class: 'small' }, t('rec.speed', { time: clock(real) })))],
+    body: [before, line, h('div', { class: 'desk' }, h('p', { class: 'desk-title' }, h('span', { class: 'chip' }, t('format.' + job.format)), job.title, h('span', { class: 'job-time', 'data-job': job.id }, clock(hud.elapsed(job)))), files, real && h('p', { class: 'small' }, t('rec.speed', { time: clock(real) })))],
     actions: [button(t('work.leave'), close, { kind: 'primary', 'data-main': true }), button(t('work.stop'), () => stopJob(job))],
   }), { who: p.id });
 }
@@ -630,7 +695,8 @@ function openFailed(job) {
   const id = err.engine || S.engine;
   job.offered = true;
   const drop = () => { S.jobs.delete(job.id); if (job.prev) S.jobs.set(job.prev.id, job.prev); world.setMood(job.who, 'idle'); close(); };
-  const again = job.again || (() => { S.jobs.delete(job.id); return make({ who: job.who, title: job.title, brief: job.title, format: job.format, ...(job.from && { from: job.from }), readProject: false }, job); });
+  // The program still has the brief and the note, also when this page does not.
+  const again = job.again || (() => { S.jobs.delete(job.id); return start({ who: job.who, format: job.format, title: job.title, from: job.from, prev: job.prev || null, line: voice(job.who, 'onit'), call: () => api.back(job.id, '') }); });
   const recorded = err.code === 'recorded';
   open({ name: 'failed', job }, speaker({ who: job.who, mood: 'sorry', onClose: close,
     body: [says(recorded ? job.error : voice(job.who, 'failed')).el, signin ? [h('p', {}, t('err.signin.title', { engine: engineLabel(id) }) + '. ' + t('err.signin')), command(signInCommand(err, id))] : !recorded && job.error && h('p', { class: 'small reason' }, t('err.reason', { error: cut(job.error, 130) }))],
@@ -642,9 +708,9 @@ function openFailed(job) {
 function handover(job) {
   world.setMood(job.who, 'proud');
   job.offered = true;
-  open({ name: 'handover', job }, speaker({ who: job.who, mood: 'proud', onClose: close,
+  open({ name: 'handover', job, onClose: () => { job.later = true; } }, speaker({ who: job.who, mood: 'proud', onClose: close,
     body: [says(job.work.summary || voice(job.who, 'ready')).el, h('button', { type: 'button', class: 'parcel', onclick: () => openViewer(job) }, picture(job), h('span', {}, h('span', { class: 'chip' }, t('format.' + job.format)), h('b', {}, job.title)))],
-    actions: [button(t('hand.show'), () => openViewer(job), { kind: 'primary', 'data-main': true }), button(t('hand.later'), () => { seen(job); close(); })],
+    actions: [button(t('hand.show'), () => openViewer(job), { kind: 'primary', 'data-main': true }), button(t('hand.later'), () => { if (!busyJob(job.who)) world.setMood(job.who, 'idle'); close(); })],
   }), { who: job.who });
 }
 function picture(job) {
@@ -658,34 +724,26 @@ function seen(job) {
   if (!busyJob(job.who)) world.setMood(job.who, 'idle');
 }
 
-function openViewer(job, sheet = null) {
+function openViewer(job) {
   const w = job.work, p = person(job.who);
   if (!w) return openJob(job);
   seen(job);
   const stage = h('div', { class: 'stage' }, renderWork({ ...w, makerName: p.name }));
   const foot = h('footer', { class: 'view-foot' });
   const main = () => {
-    const bigger = biggerThan(job.format).length > 0;
+    const bigger = biggerThan(job.format).some((f) => f !== 'labels');
     foot.replaceChildren(
       h('div', { class: 'view-says', onclick: (e) => e.currentTarget.classList.toggle('all') }, portrait(job.who), h('div', {},
         h('p', {}, w.summary || voice(job.who, 'ready')),
         w.rulesUsed?.length ? h('p', { class: 'remembered' }, t('view.remembered', { rule: w.rulesUsed.map((r) => r.text || r).join(' ') })) : null)),
       h('div', { class: 'view-actions' },
-        bigger && button(t('view.bigger'), grow, { kind: 'primary', ic: 'up' }),
+        bigger && button(t('view.bigger'), () => pickUp(job) || sheetOf(t('rec.make')), { kind: 'primary', ic: 'up' }),
         button(t(w.kept ? 'view.kept' : 'view.keep'), () => keep(job), { ic: 'keep', kind: bigger ? '' : 'primary', disabled: !!w.kept }),
         button(t('view.back'), back, { ic: 'redo' })));
   };
   const sheetOf = (title, ...body) => {
     foot.replaceChildren(h('div', { class: 'view-sheet' }, h('div', { class: 'sheet-head' }, h('h3', {}, title), h('button', { type: 'button', class: 'x', 'aria-label': t('back'), onclick: () => { main(); $('.btn', foot)?.focus(); } }, icon('close'))), ...body));
     ($('textarea', foot) || $('.btn,.taker', foot))?.focus();
-  };
-  const grow = () => {
-    const can = api.biggerFrom?.(job.id);
-    const list = biggerThan(job.format).filter((f) => !can || can.includes(f));
-    if (!list.length) return sheetOf(t(can && biggerThan(job.format).length ? 'rec.make' : 'bigger.top'));
-    sheetOf(t('bigger.ask'),
-      h('div', { class: 'takers' }, list.map((f) => { const who = api.takerOf?.(job.id, f) || TAKES[f]; return h('button', { type: 'button', class: 'taker', onclick: () => goBigger(job, f, who) }, portrait(who), h('span', {}, h('b', {}, t('format.' + f)), h('span', {}, person(who).name))); })),
-      can && h('p', { class: 'small' }, t('rec.bigger')));
   };
   const back = () => {
     if (api.recorded && !api.canRedo?.(job.id)) return sheetOf(t('view.back'), h('p', {}, t('rec.back', { name: p.name })));
@@ -700,19 +758,11 @@ function openViewer(job, sheet = null) {
     h('header', { class: 'view-head' },
       h('div', {}, h('h2', {}, job.title), facts && h('p', { class: 'small tnum' }, facts)),
       job.format === 'words' && w.text && button(t('copy'), (e) => copyWords(e.currentTarget, w.text), { kind: 'small' }),
-      job.format !== 'words' && api.copyUrl && h('a', { class: 'btn small', href: api.copyUrl(job.id), download: '' }, t('view.save')),
+      job.format !== 'words' && api.copyUrl && h('a', { class: 'btn small save', href: api.copyUrl(job.id), download: '', 'aria-label': t('view.save'), onclick: (e) => flash(e.currentTarget, t('view.saved')) }, icon('save'), h('span', {}, t('view.save'))),
       button(t('view.close'), close, { kind: 'small', ic: 'close' })),
     stage, foot), { full: true, who: job.who, focus: job.format === 'words' || job.format === 'labels' ? '.stage > *' : null });
-  if (sheet === 'bigger') grow();
 }
-async function copyWords(btn, text) {
-  const html = $('.sheet')?.innerHTML || '';
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
-  } catch { try { await navigator.clipboard.writeText(text); } catch { return getSelection().selectAllChildren($('.sheet')); } }
-  btn.querySelector('span').textContent = t('view.copied');
-  setTimeout(() => (btn.querySelector('span').textContent = t('copy')), 1800);
-}
+async function copyWords(btn, text) { await copyText(text, $('.sheet'), $('.sheet')?.innerHTML); flash(btn, t('view.copied')); }
 async function keep(job) {
   job.work.kept = true;
   close();
@@ -729,25 +779,82 @@ function sendBack(job, text) {
   (mem.rules ||= []).push({ text, at: new Date().toISOString() }); // shown at once; the server's own wording replaces it on the next visit
   start({ who: job.who, format: job.format, title: job.title, from: job.from, prev: job, line: voice(job.who, 'sentback'), call: async () => { const r = await api.back(job.id, told ? '' : text); told = true; return r; } }).then(() => { delete S.memory[job.who]; });
 }
+// Going bigger is done by hand: you pick the piece up and take it to somebody.
+function pickUp(job) {
+  const can = api.biggerFrom?.(job.id);
+  const list = biggerThan(job.format).filter((f) => f !== 'labels' && (!can || can.includes(f))).map((format) => ({ format, who: api.takerOf?.(job.id, format) || TAKES[format] }));
+  if (!list.length) return false;
+  S.carry = { job, list };
+  close();
+  world.hold?.('player', pictureOf(job));
+  for (const who of new Set(list.map((x) => x.who))) if (!busyJob(who)) world.say(who, list.filter((x) => x.who === who).map((x) => t('format.' + x.format)).join(' / '), { ms: 36e5 });
+  refresh();
+  return true;
+}
+function letGo() { for (const { who } of S.carry?.list || []) if (!busyJob(who)) world.say(who, ''); S.carry = null; }
+function putDown() { letGo(); world.hold?.('player', null); S.touched = Date.now(); refresh(); }
+function give(format, who) { const { job } = S.carry; letGo(); goBigger(job, format, who); }
+const whichForm = (l) => open({ name: 'which' }, speaker({ who: l[0].who, onClose: close, body: h('div', { class: 'takers' }, l.map((x) => h('button', { type: 'button', class: 'taker', onclick: () => { close(); give(x.format, x.who); } }, portrait(x.who), h('span', {}, h('b', {}, t('format.' + x.format)), h('span', {}, person(x.who).name))))) }), { who: l[0].who });
 function goBigger(job, format, who) {
+  const was = job.work.kept; // if the program does not take it, it was not kept either
   job.work.kept = true; // good enough to take further is good enough to hang up (the server does the same)
   hang();
   close();
-  const carried = who !== job.who && world.handOff(job.who, who, pictureOf(job));
-  if (carried) settle(carried, 12000).then(() => busyJob(who) && aloud(who, voice(who, 'takeover')));
-  start({ who, format, title: job.title, from: job.id, call: () => api.bigger(job.id, format), carried, line: carried ? null : voice(who, 'onit') });
+  const carried = world.handOff('player', who, pictureOf(job));
+  settle(carried, 12000).then(() => busyJob(who) && aloud(who, voice(who, 'takeover')));
+  start({ who, format, title: job.title, from: job.id, call: () => api.bigger(job.id, format).catch((e) => { job.work.kept = was; hang(); throw e; }), carried });
+}
+
+// ---------- everything made, and the end ----------
+function openShelf() {
+  const rows = [...LADDER].reverse().map((f) => {
+    const l = jobs().filter((j) => j.work && (j.format === f || (f === 'words' && j.format === 'labels'))), who = TAKES[f];
+    return h('li', { class: l.length ? 'lit' : '' }, h('h3', {}, t('format.' + f)),
+      l.length ? h('div', { class: 'pieces' }, l.map((j) => h('button', { type: 'button', class: 'piece', onclick: () => openJob(j) }, picture(j), h('span', {}, j.title))))
+        : button(t('shelf.ask', { name: person(who).name }), () => { close(); goTo(who, () => visit(who)); }, { kind: 'small' }));
+  });
+  open({ name: 'shelf' }, plain({ title: t('shelf.title'), onClose: close, cls: 'shelf', body: h('ol', { class: 'forms' }, rows) }), { focus: null });
+}
+// Every form has been made. They come together and say one last thing each, and you get a picture of the room.
+async function ending() {
+  if (S.ending) return;
+  S.ending = true; S.coming = 'all'; S.walking = 'all';
+  refresh();
+  let end = { title: '', lines: [] };
+  const words = api.ending().then((e) => { end = e || end; }, () => {});
+  settle(world.movePlayerTo('whiteboard'), 5000);
+  await Promise.all([settle(world.gather(), 9000), settle(words, 40000)]);
+  S.coming = S.walking = null;
+  const quiet = () => { S.ending = false; world.disperse(); }; // something else was opened: it comes again later
+  for (const l of end.lines) { if (S.view) return quiet(); await tell(l); }
+  if (S.view) return quiet();
+  const title = end.title || t('shelf.title'), pic = roomPicture(title);
+  world.disperse(); S.ended = true; remember('ended', ['yes']);
+  open({ name: 'end' }, plain({ title, onClose: close, cls: 'end', body: h('div', { class: 'keepsake' }, pic),
+    actions: [h('a', { class: 'btn', href: pic.toDataURL('image/png'), download: 'the-room.png', onclick: (e) => flash(e.currentTarget, t('view.saved')) }, icon('save'), h('span', {}, t('end.save'))),
+      S.sample ? button(t('own.title'), openOwn, { kind: 'primary', 'data-main': true }) : button(t('next.kit'), openKit, { kind: 'primary', 'data-main': true })] }));
+}
+function roomPicture(title) {
+  const c = world.still(1200, 720), out = h('canvas', { width: 1200, height: 840, role: 'img', 'aria-label': title }), g = out.getContext('2d');
+  g.fillStyle = '#2b2135'; g.fillRect(0, 0, 1200, 840); g.drawImage(c, 0, 0);
+  g.fillStyle = '#ffd275'; g.font = '800 46px Figtree, system-ui, sans-serif'; g.fillText(title, 44, 790, 800);
+  g.fillStyle = '#f6e7c8'; g.font = '650 24px Figtree, system-ui, sans-serif'; g.textAlign = 'right'; g.fillText(t('title'), 1156, 788);
+  return out;
 }
 
 // ---------- which AI, and taking them home ----------
 function openEngines() {
   const draw = () => open({ name: 'engines' }, plain({ title: t('engine.title'), onClose: close,
-    body: [h('p', {}, t('engine.line')), engineChoice({ engines: S.engines, chosen: S.engine, onPick: async (id) => { S.engine = id; draw(); $('.engine[aria-checked=true]')?.focus(); try { await api.setEngine(id); } catch (e) { toast(e.message); } } })],
+    body: [h('p', {}, t('engine.line')), engineChoice({ engines: S.engines, chosen: S.engine,
+      onPick: async (id) => { S.engine = id; draw(); $(`[role=radio][data-id=${id}]`)?.focus(); try { await api.setEngine(id); } catch (e) { toast(e.message); } },
+      onRead: !S.sample && (async (id, on) => { try { S.engines = (await api.reads(id, on)).engines; } catch (e) { toast(e.message); } draw(); $(`[role=checkbox][data-id=${id}]`)?.focus(); }) })],
     actions: [button(t('back'), close, { kind: 'primary', ic: 'back', 'data-main': true }), !api.recorded && S.phase === 'room' && button(t('engine.again'), () => enter(true)), !S.sample && button(t('open.sample'), useSample)] }));
   draw();
 }
 async function openKit() {
   const title = t('kit.sign');
-  if (api.recorded) return open({ name: 'kit' }, plain({ title, onClose: () => { S.kitDone = true; close(); }, body: [h('p', {}, t('kit.line', { engine: engineLabel(S.engine) })), h('p', {}, t('kit.recorded')), command(t('run.local'))], actions: button(t('back'), () => { S.kitDone = true; close(); }, { kind: 'primary', ic: 'back', 'data-main': true }) }));
+  const faces = (of = () => null) => h('ul', { class: 'six' }, PEOPLE.map((p) => h('li', {}, portrait(p.id), h('div', {}, h('b', {}, p.name), h('p', {}, voice(p.id, 'askme')), of(p.id)))));
+  if (api.recorded) return open({ name: 'kit' }, plain({ title, onClose: () => { S.kitDone = true; close(); }, body: [h('p', {}, t('own.recorded')), command(t('own.prompt')), faces()], actions: button(t('back'), () => { S.kitDone = true; close(); }, { ic: 'back', 'data-main': true }) }));
   let files;
   try { const k = await api.kit(); files = Array.isArray(k) ? k : k.files || []; } catch (e) { return e.code === 'server' ? serverGone(openKit) : toast(e.message); }
   const pathOf = (f) => (typeof f === 'string' ? f : f.path).replace(/^(\/Users|\/home)\/[^/]+\//, '~/');
@@ -766,7 +873,9 @@ async function openKit() {
     } catch (err) { b.disabled = false; toast(err.message); }
   };
   open({ name: 'kit' }, plain({ title, onClose: () => { S.kitDone = true; close(); },
-    body: [h('p', {}, t('kit.line', { engine })), h('h3', {}, t('kit.files')), h('ul', { class: 'paths' }, ours.map((f) => h('li', {}, body(f) ? h('details', {}, h('summary', {}, pathOf(f)), h('pre', {}, body(f))) : pathOf(f)))), ours.length < files.length && h('p', { class: 'small' }, t('kit.skipped', { n: files.length - ours.length }))],
+    body: [h('p', {}, t('kit.line', { engine })), S.sample && h('p', { class: 'small' }, t('kit.sample')),
+      faces((id) => { const r = files.find((f) => f.who === id)?.rules; return r?.length ? h('p', { class: 'learned' }, r.at(-1)) : null; }),
+      h('details', { class: 'where' }, h('summary', {}, t('kit.where')), h('ul', { class: 'paths' }, ours.map((f) => h('li', {}, body(f) ? h('details', {}, h('summary', {}, pathOf(f)), h('pre', {}, body(f))) : pathOf(f))))), ours.length < files.length && h('p', { class: 'small' }, t('kit.skipped', { n: files.length - ours.length }))],
     actions: button(t('kit.button', { n: num(ours.length) }), write, { kind: 'primary', 'data-main': true }) }));
 }
 
@@ -778,6 +887,8 @@ function listen() {
     if (kind === 'person') { if (S.view?.who !== id) { close(); goTo(id, () => visit(id)); } }
     else if (kind === 'work') { const j = S.jobs.get(id); if (j) openJob(j); }
     else if (kind === 'spot' && id === 'door' && S.phase === 'room' && kept().length) openKit();
+    else if (kind === 'spot' && id === 'cat' && S.phase === 'room' && S.lines.length && !S.carry) setTimeout(() => { if (!S.view) openCat(); }, 650);
+    else if (kind === 'spot' && ['whiteboard', 'wall', 'screens', 'shelf', 'film', 'arcade'].includes(id) && S.phase === 'room' && jobs().some((j) => j.work)) openShelf();
     else if (kind === 'floor') { going++; S.walking = null; if (S.view && S.view.name !== 'trouble') close(); }
   });
   // Typing belongs to the text box, and Enter on a button belongs to the button, not the room.
@@ -790,6 +901,7 @@ function listen() {
   });
   addEventListener('keydown', (e) => {
     S.touched = Date.now();
+    if (e.key === 'Escape' && S.carry && !S.view) return putDown();
     if (e.key !== 'Escape' || !S.view || S.view.name === 'opening') return;
     const sheet = S.view.full && $('.view-sheet .x');
     sheet ? sheet.click() : close();
@@ -807,7 +919,7 @@ async function restore() {
   let list = [];
   try { list = (await api.work()) || []; } catch { return; }
   for (const w of Array.isArray(list) ? list : list.work || []) {
-    const job = { id: w.id, who: w.who, format: w.format, title: w.title, from: w.from, state: w.state, files: [], startedAt: w.madeAt && w.state !== 'ready' ? +new Date(w.madeAt) || Date.now() : Date.now() };
+    const job = { id: w.id, who: w.who, format: w.format, title: w.title, from: w.from, state: w.state, files: [], startedAt: +new Date(w.startedAt || w.madeAt) || Date.now(), back: w.state !== 'ready' };
     if (w.state === 'ready') Object.assign(job, { work: w, seen: w.kept || S.seen.has(`${w.id}@${w.version || 1}`) });
     else if (w.state === 'failed') continue;
     S.jobs.set(job.id, job);

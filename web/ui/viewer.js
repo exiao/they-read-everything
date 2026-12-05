@@ -10,7 +10,7 @@ export function renderWork(work) {
   }
   if (!work.url) return empty(work);
   if (/\.(mp4|webm)(\?|$)/.test(work.url))
-    return h('video', { class: 'film', src: work.url, autoplay: true, loop: true, muted: true, playsInline: true, onclick: (e) => (e.target.paused ? e.target.play() : e.target.pause()), onerror: (e) => e.target.replaceWith(note(t('view.gone'))) });
+    return h('video', { class: 'film', src: work.url, autoplay: true, loop: true, muted: true, playsInline: true, controls: true, onerror: (e) => e.target.replaceWith(note(t('view.gone'))) });
   // Generated code: no same-origin, no forms, no popups. It cannot see the game.
   return h('iframe', { class: 'frame', src: work.url, title: work.title, sandbox: 'allow-scripts allow-pointer-lock', allow: 'fullscreen', onload: (e) => e.target.focus({ preventScroll: true }) });
 }

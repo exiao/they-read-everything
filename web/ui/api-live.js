@@ -75,6 +75,10 @@ export function createLiveApi(token) {
     recorded: false,
     hello: () => json('/api/hello'),
     setEngine: (id) => json('/api/engine', { id }),
+    reads: (id, on) => json('/api/reads', { id, on }),
+    own: () => json('/api/own', {}),
+    lines: () => json('/api/lines'),
+    ending: () => json('/api/ending', {}),
     scan: (opts, on) => stream('/api/scan' + (opts?.fresh ? '?fresh=1' : ''), null, ['done', 'error'], on),
     talk: (who, text, on) => stream('/api/talk', { who, text }, ['done', 'error'], on),
     make: (body) => json('/api/make', body),
@@ -102,7 +106,9 @@ export function createLiveApi(token) {
     stop: (id) => json(`/api/work/${encodeURIComponent(id)}/stop`, {}),
     memory: (who) => json(`/api/memory/${who}`),
     heard: (id) => json(`/api/finding/${encodeURIComponent(id)}/heard`, {}),
-    wrong: (id, text) => json(`/api/finding/${encodeURIComponent(id)}/wrong`, text ? { text } : {}),
+    wrong: (id) => json(`/api/finding/${encodeURIComponent(id)}/wrong`, {}),
+    // With what is true: they answer, and the claim comes back put right, or not at all.
+    correct: (id, text, on) => stream(`/api/finding/${encodeURIComponent(id)}/wrong`, { text }, ['done', 'error'], on),
     kit: () => json('/api/kit'),
     writeKit: (engine) => json('/api/kit', { engine }),
   };

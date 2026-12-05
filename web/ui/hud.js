@@ -19,15 +19,22 @@ export function tray(jobs, onOpen) {
 export const elapsed = (j) => Math.max(0, (Date.now() - j.startedAt) / 1000);
 export const jobLine = (j) => j.state === 'queued' ? t('work.queued') : j.state === 'rendering' ? t('work.rendering') : j.line || t('work.starting');
 
-export function ladder(made) {
-  const top = [...LADDER].reverse().find((f) => made.has(f));
-  return h('div', { class: 'ladder', role: 'img', 'aria-label': `${t('ladder.title')}: ${top ? t('format.' + top) : t('ladder.none')}` },
-    h('p', { class: 'ladder-title' }, t('ladder.title')),
-    h('ol', {}, LADDER.map((f, i) => h('li', { class: `${made.has(f) ? 'lit' : ''} ${f === top ? 'top' : ''}`, style: `--i:${i}` }, h('span', {}, t('format.' + f))))));
+export function ladder(made, onOpen) {
+  const top = [...LADDER].reverse().find((f) => made.has(f)), name = top ? t('format.' + top) : t('ladder.none');
+  return h('button', { type: 'button', class: 'ladder', onclick: onOpen, 'aria-label': `${t('ladder.title')}: ${name}` },
+    h('span', { class: 'ladder-title' }, t('ladder.title')), h('b', { class: 'ladder-top' }, name),
+    h('span', { class: 'steps' }, LADDER.map((f, i) => h('span', { class: `step ${made.has(f) ? 'lit' : ''} ${f === top ? 'top' : ''}`, style: `--i:${i}` }, h('span', {}, t('format.' + f))))));
 }
 
-export function nextButton({ who, text, go }) {
-  return h('button', { type: 'button', class: 'next', onclick: go }, who ? portrait(who) : h('span', { class: 'next-icon' }, icon('door')), h('span', {}, text), icon('go'));
+// While the player has a piece in their hands: who could take it, and as what.
+export function carrying(list, onGive, onDrop) {
+  return h('section', { class: 'panel carrying', 'aria-label': t('carry.ask') },
+    h('header', {}, h('h3', {}, t('carry.ask')), h('button', { type: 'button', class: 'btn small', onclick: onDrop }, h('span', {}, t('carry.drop')))),
+    h('div', { class: 'takers' }, list.map(({ format, who }) => h('button', { type: 'button', class: 'taker', onclick: () => onGive(format, who) }, portrait(who), h('span', {}, h('b', {}, t('format.' + format)), h('span', {}, person(who).name))))));
+}
+
+export function nextButton({ who, pic, text, go }) {
+  return h('button', { type: 'button', class: 'next', onclick: go }, pic || (who ? portrait(who) : h('span', { class: 'next-icon' }, icon('door'))), h('span', {}, text), icon('go'));
 }
 
 export function scanNote(scan, engine) {

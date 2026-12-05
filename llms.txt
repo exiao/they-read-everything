@@ -11,7 +11,7 @@ These are setup steps for a coding agent working for the player. Do them in orde
 Say this in your own words, in a few lines:
 
 - The game reads chat logs on this computer: `~/.claude/projects`, `~/.codex/sessions` and `~/.gemini`, the last 30 days, only what they typed.
-- It takes out keys, tokens, passwords, emails and phone numbers it recognizes. Then it sends selected lines to the AI they pick, through that AI's own command line tool and their own account. Nothing goes to the makers of the game.
+- It takes out keys, tokens, passwords, emails and phone numbers it recognizes. Then it sends selected lines, the names of text files in their project folders, and the end of what their AI said before a line it quotes, to the AI they pick, through that AI's own command line tool and their own account. Nothing goes to the makers of the game.
 - It uses their plan: one reading and six short checks a day, plus one job for each thing they ask for.
 - It saves its files in `~/.ambition-team`. Deleting that folder starts over.
 

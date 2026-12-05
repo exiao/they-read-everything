@@ -1,7 +1,7 @@
 // One adapter per coding agent. The player's own sign-in does the work; this file decides what it may touch.
 //   run({ id, system, prompt, cwd, tools: 'none' | 'make', readDirs, job: 'talk' | 'read' | 'make', onText, onTool, onBytes, signal, timeoutMs })
 //   -> { text, delivered }   delivered 'files' = it wrote in cwd, 'text' = the file is inside the answer
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,17 +13,47 @@ const DIRS = [...(process.env.PATH ?? '').split(path.delimiter), path.join(os.ho
 const exts = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
 export function which(name) { for (const d of DIRS) for (const e of exts) { const p = path.join(d, name + e); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* next */ } } return null; }
 
-/** A child gets only what it needs to run and to find its own sign-in, never the other keys in the player's shell. */
-const BASIC = /^(?:HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|TMPDIR|TEMP|TMP|XDG_\w+|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR)|CLAUDE_CONFIG_DIR|CODEX_HOME)$/i;
-const OWN = { claude: /^ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)$/, codex: /^(?:OPENAI|CODEX)_API_KEY$/, gemini: /^(?:GEMINI|GOOGLE)_API_KEY$/ };
-export function cleanEnv(env = process.env, id = null) {
+/**
+ * What a child process may know: the basics, and what its own sign-in needs. Never the whole environment, which is full of
+ * other programs' keys, and never the marks of the agent this game may have been started from.
+ */
+const BASIC = /^(?:HOME|USER|LOGNAME|SHELL|LANG|LC_[A-Z]+|TZ|TMPDIR|TMP|TEMP|TERM|XDG_[A-Z_]+|SSL_CERT_(?:FILE|DIR)|NODE_EXTRA_CA_CERTS|(?:https?|all|no)_proxy|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?)$/i;
+const OWN = {
+  // Bedrock and Vertex sign in with the cloud's own variables. Claude has no shell in these jobs, so it cannot print them.
+  claude: /^(?:CLAUDE_CONFIG_DIR|ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|VERTEX_PROJECT_ID|BEDROCK_BASE_URL)|CLAUDE_CODE_USE_(?:BEDROCK|VERTEX|FOUNDRY)|AWS_(?:PROFILE|REGION|DEFAULT_REGION|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|BEARER_TOKEN_BEDROCK|CONFIG_FILE|SHARED_CREDENTIALS_FILE)|CLOUD_ML_REGION|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT)$/,
+  codex: /^(?:CODEX_HOME|OPENAI_API_KEY|OPENAI_BASE_URL)$/,
+  gemini: /^(?:GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_CLOUD_(?:PROJECT|LOCATION)|GOOGLE_GENAI_USE_VERTEXAI)$/,
+};
+export function childEnv(engine = null, env = process.env) {
   const out = {};
-  for (const [k, v] of Object.entries(env)) if (BASIC.test(k) || OWN[id]?.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (BASIC.test(k) || (OWN[engine]?.test(k) && !(/^AWS_|^GOOGLE_APPLICATION/.test(k) && !env.CLAUDE_CODE_USE_BEDROCK && !env.CLAUDE_CODE_USE_VERTEX))) out[k] = v;
   out.PATH = [...new Set(DIRS)].filter(Boolean).join(path.delimiter);
   return out;
 }
 /** The agent this game was started from, if any: that is the one the player is in right now. */
 export const startedFrom = (env = process.env) => env.CLAUDECODE ? 'claude' : env.CODEX_THREAD_ID || env.CODEX_SANDBOX ? 'codex' : env.GEMINI_CLI || env.ANTIGRAVITY_CONVERSATION_ID ? 'gemini' : null;
+
+const PREFIX = 'ambition-team-';
+export const tempDir = (name = '') => { const d = fs.mkdtempSync(path.join(os.tmpdir(), PREFIX + name)); temps.add(d); return d; };
+const temps = new Set();
+export const dropTemp = (d) => { try { fs.rmSync(d, { recursive: true, force: true }); temps.delete(d); } catch { /* still being written to: once more at exit */ } };
+const startOf = (pid) => { try { return execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+/** A game that was killed hard leaves its agents running and its private files behind. The next one clears up. */
+export function sweep() {
+  for (const name of fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(PREFIX))) {
+    const d = path.join(os.tmpdir(), name); let mark;
+    try { if (temps.has(d) || fs.lstatSync(d).uid !== process.getuid?.()) continue; mark = JSON.parse(fs.readFileSync(path.join(d, 'owner.json'), 'utf8')); } catch { mark = null; }
+    try {
+      if (!mark) { if (Date.now() - fs.statSync(d).mtimeMs > 864e5) dropTemp(d); continue; }
+      if (startOf(mark.game.pid) === mark.game.start) continue; // that game is still open
+      if (mark.child?.start && startOf(mark.child.pid) === mark.child.start) signalGroup(mark.child, 'SIGKILL');
+      dropTemp(d);
+    } catch { /* somebody else's, or gone */ }
+  }
+}
+let me;
+/** Written beside the private files, so that a later game can tell whose they are. */
+const own = (d, p) => { if (process.platform === 'win32') return; me ??= { pid: process.pid, start: startOf(process.pid) }; const put = (child) => { try { fs.writeFileSync(path.join(d, 'owner.json'), JSON.stringify({ game: me, child })); } catch { /* already finished */ } }; put(null); if (p?.pid) execFile('ps', ['-o', 'lstart=', '-p', String(p.pid)], (e, out) => { if (!e) put({ pid: p.pid, start: out.trim() }); }); };
 
 const live = new Set();
 /** Own process group, so that stopping it stops whatever it started too. */
@@ -40,7 +70,7 @@ export function killGroup(p, graceMs = 1500) {
   signalGroup(p, 'SIGTERM');
   setTimeout(() => signalGroup(p, 'SIGKILL'), graceMs).unref(); // the group can outlive its leader
 }
-export function killAll() { for (const p of live) signalGroup(p, 'SIGKILL'); }
+export function killAll() { for (const p of live) signalGroup(p, 'SIGKILL'); for (const d of temps) dropTemp(d); }
 
 export class EngineError extends Error {
   constructor(code, message, engine) { super(message); this.code = code; this.engine = engine; if (code === 'signin' || code === 'missing') this.run = SIGN_IN[engine]; }
@@ -50,14 +80,14 @@ export function explain(engine, raw) {
   const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
   const label = LABEL[engine];
   if (/log ?in\b|logged out|sign(?:ed)?[ -]?in|unauthori[sz]ed|\b401\b|invalid (?:api key|authentication)|credentials?|authenticat/i.test(s)) return new EngineError('signin', `${label} is not signed in.`, engine);
-  if (/usage limit|rate.?limit|\b429\b|quota|hit your limit|out of credits|overloaded|\b529\b/i.test(s)) return new EngineError('limit', `${label} says you have used up your limit for now.`, engine);
+  if (/usage limit|rate.?limit|\b429\b|quota|hit your (?:[\w-]+ )?limit|out of credits|overloaded|\b529\b/i.test(s)) { const until = /\bresets? (?:at |in )?([\w: ]{3,20}?)\s*(?:\(|\u00b7|$)/i.exec(s)?.[1]; return new EngineError('limit', `${label} says you have used up your limit for now${until ? `, until ${until}` : ''}.`, engine); }
   return new EngineError('failed', s ? `${label} stopped: ${s.slice(0, 160)}` : `${label} stopped without an answer.`, engine);
 }
 
 const CLAUDE_MODEL = { talk: 'sonnet', read: 'sonnet', make: 'opus' };
 // Opus at low effort made pages, worlds, games and films as good as at medium, in three quarters of the time.
 const EFFORT = { talk: 'low', read: 'low', make: 'low' };
-const SECRET_FILES = ['.env*', '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa*', 'id_ed25519*', '*credential*', '*secret*', '.npmrc', '.netrc', '.git/config', '*.keystore', 'service-account*.json'];
+const SECRET_FILES = ['.env*', '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa*', 'id_ed25519*', '*credential*', '*secret*', '.npmrc', '.netrc', '.git/config', '*.keystore', 'service-account*.json', 'settings.local.json', 'hosts.yml', '*token*'];
 
 const abs = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
 
@@ -96,15 +126,15 @@ const ADAPTERS = {
     folders: true,
     start({ job, system, prompt, cwd, tools, readDirs }) {
       const extra = ['--disable', 'apps', '--disable', 'plugins', '--disable', 'skill_search', '--disable', 'multi_agent', '--disable', 'memories', '--disable', 'browser_use', '--disable', 'computer_use', '--disable', 'image_generation'];
-      const args = ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-C', cwd, '-c', `model_reasoning_effort="${EFFORT[job]}"`, '-c', 'web_search="disabled"', '-c', 'shell_environment_policy.inherit="core"', ...extra];
+      const args = ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '-C', cwd, '-c', `model_reasoning_effort="${EFFORT[job]}"`, '-c', 'web_search="disabled"', ...extra];
       if (tools === 'make') {
         // "-s workspace-write" lets the shell read the whole disk, so this uses a permission profile instead:
         // write the work folder, read system basics and one allowed project folder, no network, no secrets files.
         const fsRules = { ':minimal': 'read', ':project_roots': { '.': 'write' } };
-        for (const d of new Set(['/tmp', '/private/tmp', os.tmpdir(), abs(os.tmpdir())])) if (!abs(cwd).startsWith(abs(d) + path.sep)) fsRules[d] = 'none'; // other programs keep private files there
+        for (const d of ['/tmp', '/private/tmp', '/var/tmp', os.tmpdir(), abs(os.tmpdir())]) fsRules[d] = 'none'; // other programs keep private files there
         for (const d of readDirs.map(abs)) { fsRules[d] = 'read'; for (const f of SECRET_FILES) fsRules[`${d}/**/${f}`] = 'none'; }
         const toml = (v) => typeof v === 'string' ? JSON.stringify(v) : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(',')}}`;
-        args.push('-c', 'default_permissions="team"', '-c', `permissions.team.filesystem=${toml(fsRules)}`);
+        args.push('-c', 'shell_environment_policy.inherit="core"', '-c', 'default_permissions="team"', '-c', `permissions.team.filesystem=${toml(fsRules)}`);
       } else args.push('-s', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec');
       return { cmd: this.bin(), args: [...args, '-'], input: `${system}\n\n${prompt}`, cwd };
     },
@@ -124,7 +154,7 @@ const ADAPTERS = {
     // every tool is denied and the finished file comes back as text. Web search has no deny rule; a search ends the run.
     folders: false,
     // Talk needs the quickest model this sign-in has; everything else uses the player's own default.
-    async prepare() { this.quick ??= await new Promise((r) => execFile(this.bin(), ['models'], { timeout: 8000, env: cleanEnv() }, (e, out) => r(e ? '' : ['carbon-low', 'flash-low', 'hydrogen-medium', 'neon-low'].map((n) => new RegExp(`^gemini-\\S*${n}\\b`, 'm').exec(out)?.[0]).find(Boolean) ?? ''))); },
+    async prepare() { this.quick ??= await new Promise((r) => execFile(this.bin(), ['models'], { timeout: 8000, env: childEnv('gemini') }, (e, out) => r(e ? '' : ['carbon-low', 'flash-low', 'hydrogen-medium', 'neon-low'].map((n) => new RegExp(`^gemini-\\S*${n}\\b`, 'm').exec(out)?.[0]).find(Boolean) ?? ''))); },
     start({ job, system, prompt, cwd }) {
       const bin = this.bin(), all = `${system}\n\nAnswer directly. Do not use any tools.\n\n${prompt}`;
       if (/agy(?:\.\w+)?$/.test(bin)) {
@@ -153,13 +183,14 @@ export async function run({ id, job = 'talk', system, prompt, cwd, tools = 'none
   await a.prepare?.();
   return new Promise((resolve, reject) => {
     // Anyone on this computer can list command lines, so nothing personal goes into one: prompts go through stdin and a private file.
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ambition-team-')), systemFile = path.join(tmp, 'system.md');
+    const tmp = tempDir(), systemFile = path.join(tmp, 'system.md');
     fs.writeFileSync(systemFile, system, { mode: 0o600 });
     const { cmd, args, input, cwd: dir, plain } = a.start({ job, systemFile, system, prompt, cwd, tools, readDirs: a.folders ? readDirs : [] });
-    const p = startProcess(cmd, args, { cwd: dir, env: cleanEnv(process.env, id), stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = startProcess(cmd, args, { cwd: dir, env: childEnv(id), stdio: ['pipe', 'pipe', 'pipe'] });
+    own(tmp, p);
     const s = { text: '', final: '', error: null, done: false };
     let buf = '', err = '', ended = false, why = null;
-    const end = (fn, v) => { if (ended) return; ended = true; clearTimeout(timer); fs.rmSync(tmp, { recursive: true, force: true }); signal?.removeEventListener('abort', stop); fn(v); };
+    const end = (fn, v) => { if (ended) return; ended = true; clearTimeout(timer); dropTemp(tmp); signal?.removeEventListener('abort', stop); fn(v); };
     const stop = () => { why = new EngineError('stopped', 'Stopped.', id); killGroup(p); };
     const timer = setTimeout(() => { why = new EngineError('timeout', `${LABEL[id]} took too long.`, id); killGroup(p); }, timeoutMs);
     signal?.addEventListener('abort', stop);
@@ -181,7 +212,7 @@ export async function run({ id, job = 'talk', system, prompt, cwd, tools = 'none
   });
 }
 
-const version = (bin) => new Promise((r) => execFile(bin, ['--version'], { timeout: 5000, env: cleanEnv() }, (e, out) => r(e ? null : /\d+\.\d+[\w.-]*/.exec(out)?.[0] ?? null)));
+const version = (bin) => new Promise((r) => execFile(bin, ['--version'], { timeout: 5000, env: childEnv() }, (e, out) => r(e ? null : /\d+\.\d+[\w.-]*/.exec(out)?.[0] ?? null)));
 
 /** Installed engines, and how much the player really uses each (by listing chat files). */
 export async function detect(files, versions = new Map()) {

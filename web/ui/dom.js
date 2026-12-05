@@ -27,6 +27,7 @@ export const cut = (s, n) => ((s = String(s || '')), s.length <= n ? s : s.slice
 
 // Icons: one 24-unit grid, one 2px stroke.
 const ICONS = {
+  save: 'M12 4v11M7 10.5l5 5 5-5M5 20h14',
   close: 'M6 6l12 12M18 6L6 18',
   back: 'M14 6l-6 6 6 6',
   go: 'M10 6l6 6-6 6',

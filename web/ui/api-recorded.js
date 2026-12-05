@@ -4,6 +4,8 @@
 // recorded/index.json
 // {
 //   engines: [{id,label,installed,sessions,share}], engine: 'claude',
+//   lines: [AskLine],                 // what the cat can bring; each has its answer in talk
+//   ending: {title, lines},           // said when all six forms have been made
 //   read: Read,                       // the whole result of the scan, as /api/scan `done` sends it
 //   scan: [{t, event, data}],         // the scan's own events, t = ms from the start
 //   talk: { designer: [{ask, text, offers: [Offer]}], … },   // ask = what the player can say, text = the real answer
@@ -40,7 +42,7 @@ export async function createRecordedApi(base) {
   const speed = (e) => Math.max(1, (e.events.at(-1)?.t || 0) / LONGEST);
   // A rule counts as remembered only if this player sent something back with it.
   const taught = (text) => [...started.values()].some((e) => e.correction === text);
-  const shown = (e) => ({ ...e.work, rulesUsed: (e.work.rulesUsed || []).filter((r) => taught(r.text || r)), url: abs(e.work.url), thumb: abs(e.work.thumb), kept: !!e.kept });
+  const shown = (e) => ({ ...e.work, rulesUsed: (e.work.rulesUsed || []).filter((r, i) => taught(e.work.rulesFrom?.[i] ?? r.text ?? r)), url: abs(e.work.url), thumb: abs(e.work.thumb), kept: !!e.kept });
   const begin = (e, missing) => {
     if (!e) throw new ApiError(missing, { code: 'recorded' });
     started.set(e.work.id, e);
@@ -69,11 +71,13 @@ export async function createRecordedApi(base) {
       return { engines: (r.engines || r.read.engines || []).filter((e) => e.id === ran).map((e) => ({ installed: true, ...e })), engine: ran, sample: true, hasRead: false, user: r.user || {} };
     },
     async setEngine() {},
+    async lines() { return rec.lines || []; },
+    async ending() { return rec.ending || { title: '', lines: [] }; },
     scan(_, on) {
       return play(rec.scan, Math.max(1, rec.scan.at(-1).t / 20000), on);
     },
     // What this person was really asked in the recording. Offered as buttons; nothing else has an answer.
-    asks: (who) => (rec.talk?.[who] || []).map((x) => x.ask).filter((a) => a !== t('find.more.say')),
+    asks: (who) => (rec.talk?.[who] || []).map((x) => x.ask).filter((a) => a !== t('find.more.say') && !a.startsWith(t('cat.say'))),
     talk(who, text, on) {
       const turns = rec.talk?.[who] || [];
       const turn = turns.find((x) => x.ask === text) || (text === t('find.more.say') ? turns[0] : null);

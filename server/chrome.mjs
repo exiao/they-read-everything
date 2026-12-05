@@ -1,9 +1,10 @@
 // Opens made things in a hidden Chrome to see whether they work, and turns films into mp4.
 // Talks to the browser over a pipe, so it needs no Playwright, no port and no package. No Chrome: both steps are skipped.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { which, startProcess, killGroup, cleanEnv } from './engines.mjs';
+import { which, startProcess, killGroup, childEnv, tempDir, dropTemp } from './engines.mjs';
 
 function findChrome() {
   if (process.env.TEAM_CHROME) return process.env.TEAM_CHROME;
@@ -17,14 +18,13 @@ export const chromePath = findChrome;
 export const hasChrome = () => !!findChrome();
 
 let browser = null, users = 0, idle;
-const profiles = new Set();
-const drop = (dir) => { try { fs.rmSync(dir, { recursive: true, force: true }); profiles.delete(dir); } catch { /* still being written to: once more at exit */ } };
-process.on('exit', () => profiles.forEach(drop));
+/** Made things only open as a page of their own for somebody who sends this: the check below. Everybody else gets them in the sealed frame. */
+export const CHECK = crypto.randomBytes(16).toString('hex');
 async function launch() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambition-team-chrome-')); profiles.add(dir);
+  const dir = tempDir('chrome-');
   const p = startProcess(findChrome(), ['--headless=new', '--remote-debugging-pipe', `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--use-mock-keychain', '--password-store=basic', '--enable-unsafe-swiftshader', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', 'about:blank'],
-  { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], env: cleanEnv() });
+  { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], env: childEnv() });
   const waiting = new Map(), listeners = new Map();
   let seq = 0, buf = [], dead = false;
   const b = {
@@ -44,7 +44,7 @@ async function launch() {
     }
     buf.push(d);
   });
-  p.once('exit', () => { dead = true; if (browser === b) browser = null; for (const w of waiting.values()) w.reject(new Error('The browser closed.')); setTimeout(() => drop(dir), 300); });
+  p.once('exit', () => { dead = true; if (browser === b) browser = null; for (const w of waiting.values()) w.reject(new Error('The browser closed.')); setTimeout(() => dropTemp(dir), 300); });
   await b.send('Browser.getVersion');
   return b;
 }
@@ -59,19 +59,28 @@ async function withPage({ width, height, mobile = false }, fn) {
     const { targetId } = await b.send('Target.createTarget', { url: 'about:blank', browserContextId: contextId, width, height });
     const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true });
     const send = (m, p) => b.send(m, p, sessionId);
-    const problems = new Set(), network = new Set();
+    const problems = new Set(), network = new Set(); let home = 'about:';
     let loaded; const load = new Promise((r) => { loaded = r; });
     b.on(sessionId, (m, p) => {
       if (m === 'Page.loadEventFired') loaded();
-      if (m === 'Runtime.exceptionThrown') { const d = p.exceptionDetails; problems.add(`${(d.exception?.description ?? d.text).split('\n').slice(0, 2).join(' ')} (line ${d.lineNumber + 1})`); }
+      if (m === 'Runtime.exceptionThrown') { const d = p.exceptionDetails; problems.add(`Error: ${(d.exception?.description ?? d.text).split('\n').slice(0, 2).join(' ').replace(/^(?:Uncaught )?(?:Error: )?/, '')} (line ${d.lineNumber + 1})`); }
       if (m === 'Runtime.consoleAPICalled' && p.type === 'error') problems.add(`console.error: ${p.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300)}`);
+      // What the page's own rules stopped before it left the page was still an attempt to reach out.
+      const refused = m === 'Log.entryAdded' && /Content Security Policy/.test(p.entry.text) && /'(\w+:\/\/[^']+)'|load (\w+:\/\/\S+?)\.? Refused/.exec(p.entry.text);
+      if (refused && !(refused[1] ?? refused[2]).startsWith(home)) network.add((refused[1] ?? refused[2]).slice(0, 100));
       if (m === 'Log.entryAdded' && p.entry.level === 'error' && !/favicon/.test(p.entry.url ?? '')) problems.add(`${p.entry.text.slice(0, 300)}${p.entry.url ? ` (${p.entry.url.split('/').pop()})` : ''}`);
-      if (m === 'Network.requestWillBeSent' && !/^(?:http:\/\/127\.0\.0\.1:|data:|blob:|about:)/.test(p.request.url)) network.add(p.request.url.slice(0, 100));
+      if (m === 'Fetch.requestPaused') {
+        // Only the page's own folder. This also stops a page that moves itself to another program on this computer.
+        // The browser asks for /favicon.ico by itself: refused, but not the page's doing.
+        const ok = p.request.url.startsWith(home), w = { requestId: p.requestId }, icon = /^http/.test(home) && p.request.url === new URL('/favicon.ico', home).href;
+        if (!ok && !icon) network.add(p.request.url.slice(0, 100));
+        (ok ? send('Fetch.continueRequest', { ...w, headers: [...Object.entries(p.request.headers).map(([name, value]) => ({ name, value })), { name: 'x-check', value: CHECK }] }) : send('Fetch.failRequest', { ...w, errorReason: 'BlockedByClient' })).catch(() => {});
+      }
     });
-    await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Log.enable'), send('Network.enable'), send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }), mobile && send('Emulation.setTouchEmulationEnabled', { enabled: true })]);
+    await Promise.all([send('Page.enable'), send('Runtime.enable'), send('Log.enable'), send('Fetch.enable', { patterns: [{ urlPattern: 'http*' }, { urlPattern: 'ws*' }] }), send('Page.addScriptToEvaluateOnNewDocument', { source: 'for (const k of Object.getOwnPropertyNames(window)) if (/RTC/.test(k)) Object.defineProperty(window, k, { value: undefined });' }), send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile }), mobile && send('Emulation.setTouchEmulationEnabled', { enabled: true })]);
     const evaluate = async (expression) => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] ?? r.exceptionDetails.text); return r.result.value; };
     const shot = async (quality = 70) => Buffer.from((await send('Page.captureScreenshot', { format: 'jpeg', quality })).data, 'base64');
-    const open = async (url) => { const r = await send('Page.navigate', { url }); if (r.errorText) throw new Error(r.errorText); await Promise.race([load, new Promise((x) => setTimeout(x, 8000))]); };
+    const open = async (url) => { home = new URL('.', url).href; const r = await send('Page.navigate', { url }); if (r.errorText) throw new Error(r.errorText); await Promise.race([load, new Promise((x) => setTimeout(x, 8000))]); };
     return await fn({ send, evaluate, shot, open, problems, network });
   } finally {
     users--;
@@ -136,9 +145,10 @@ const PAGES = 4;
 export async function renderFilm(url, outFile, { onFrame = () => {}, signal } = {}) {
   const ffmpeg = which('ffmpeg');
   if (!ffmpeg || !hasChrome()) return false;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ambition-team-film-'));
+  const dir = tempDir('film-');
   try {
     let fps = 24, total = 0, next = 0, done = 0;
+    const slow = (p) => within(p, 10000, 'One picture of the film never finished.').catch(async (e) => { if (/never/.test(e.message)) await closeBrowser(); throw e; });
     const stopped = () => { if (signal?.aborted) throw new Error('Stopped.'); };
     const draw = () => withPage({ width: 1280, height: 720 }, async (pg) => {
       await pg.open(url);
@@ -150,8 +160,8 @@ export async function renderFilm(url, outFile, { onFrame = () => {}, signal } = 
         stopped();
         const i = next++;
         const data = grab
-          ? (await pg.evaluate(`window.renderFrame(${i}), document.querySelector('canvas#film').toDataURL('image/jpeg', 0.93)`)).split(',')[1]
-          : (await pg.evaluate(`window.renderFrame(${i}), new Promise((r) => requestAnimationFrame(() => r(0)))`), (await pg.shot(92)).toString('base64'));
+          ? (await slow(pg.evaluate(`window.renderFrame(${i}), document.querySelector('canvas#film').toDataURL('image/jpeg', 0.93)`))).split(',')[1]
+          : (await slow(pg.evaluate(`window.renderFrame(${i}), new Promise((r) => requestAnimationFrame(() => r(0)))`)), (await pg.shot(92)).toString('base64'));
         await fs.promises.writeFile(path.join(dir, `${String(i).padStart(5, '0')}.jpg`), data, 'base64');
         onFrame(++done, total);
       }
@@ -166,5 +176,5 @@ export async function renderFilm(url, outFile, { onFrame = () => {}, signal } = 
     const ok = await join(['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19']) || await join(['-c:v', 'h264_videotoolbox', '-b:v', '6M']);
     stopped();
     return ok && fs.statSync(outFile).size > 1000;
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { dropTemp(dir); }
 }

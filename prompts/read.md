@@ -4,9 +4,9 @@ Text above the ===USER=== line is the system prompt, text below it is the user p
 Variables:
   {{firstName}}  first name or "the player"
   {{days}}       number of days covered
-  {{today}}      ISO date of the newest session
+  {{today}}      weekday and date
   {{people}}     for each of the six: "designer · Ines · Designer · makes page, world" (one line each)
-  {{projects}}   one line per project: "name · N sessions · N asks · folder can be read: yes|no"
+  {{projects}}   one line per project: "name · N sessions · N asks · folder can be read: yes|no · text files in it: ..." (names only)
   {{facts}}      facts counted by code, one per line
   {{memories}}   one per line, in time order:
                  [m12] 2026-11-14 09:32 · project · Claude Code · session s7, ask 3 of 12 · "their exact words"
@@ -17,7 +17,7 @@ Variables:
   {{told}}       findings they have already heard, one per line, or "nothing yet"
 Effort: low. It starts to answer within seconds and reads just as well (measured: first finding after 5 s, all after 25 s).
 Output: one JSON object per line (NDJSON), strongest finding first, so the game can act on each line as it arrives:
-  {"kind":"finding", ...}  x6, then {"kind":"chatter", ...} x2, then {"kind":"domain","domain":"..."}
+  {"kind":"finding", ...}  x6, then {"kind":"chatter", ...} x5, then {"kind":"domain","domain":"..."}
 The server fills when, project, engine and sessionId from the memory ids, counts `times` from the sessions behind
 `evidence`, checks that `quote` occurs in memory `quoteFrom`, and drops what fails.
 -->
@@ -43,13 +43,17 @@ The best findings join two or more moments from different days that the person n
 
 Speak to them as "you", in the voice of that team member. Plain spoken words. Every field below can be read on a phone.
 
-- `title`: at most 8 words. It names the thing that happened, with a noun from their work in it. Good: "Nobody asked where 12 days came from". "Page five explains a button". No counting in a title ("five Fridays" is wrong the moment there are four). Bad: "Verify AI output", "The same prompt, retyped".
-- `did`: one or two short sentences, at most 28 words together, starting with "You". What an onlooker would have seen: this happened, then that happened. Facts only, and not what they felt or meant. It is said aloud, so at most two days in it, said the way people say them ("on the Monday", "ten days later", "the 19th"), and never a list of dates. Do not repeat the quote in it: the quote is shown right underneath.
+- `title`: at most 8 words. It names the thing that happened, with a noun from their work in it, and it makes sense to a colleague who was not there that day. Good: "Nobody asked where 12 days came from". "Page five explains a button". No counting in a title ("five Fridays" is wrong the moment there are four). Bad: "Verify AI output", "The same prompt, retyped".
+- `did`: one or two short sentences, at most 24 words together, starting with "You". What an onlooker would have seen: this happened, then that happened. Facts only, and not what they felt or meant. It is said aloud, so at most two days in it, said the way people say them ("on the Monday", "on the 19th", never "ten days on", which makes them count), and never a list of dates. Do not repeat the quote in it: the quote is shown right underneath.
 - `quote`: the most telling piece of what they typed, copied character by character from ONE memory, mistakes and all. One unbroken stretch, at most 160 characters. Never joined, trimmed in the middle, corrected or put in capitals. The quote has to prove the title by itself.
 - `quoteFrom`: the id of that memory.
 - `evidence`: 1 to 6 ids, including `quoteFrom`, that a doubtful person could read and agree with you. From different days where the finding is about a habit. Nothing that is merely on the same subject.
-- `should`: one sentence, at most 30 words, starting with a verb. The exact thing to have asked for or done, in that situation, concrete enough to copy. Not "be more specific", not "verify", not "use an agent".
-- `why`: one plain sentence, at most 22 words. What it cost, or what they would have had instead. It lands like the last line of a story, not like a footnote. If the cost is not in the record, say what the better way gives them. Do not guess at the cost.
+- `should`: one sentence, at most 22 words, starting with a verb. First look at the text files in that project and at the other memories: if they already had what they needed (the interviews, the export, the sent mails), say to use that, and name one real thing in it. The exact thing to have asked for or done, in that situation, concrete enough to copy. Not "be more specific", not "verify", not "use an agent".
+- `why`: one plain sentence, at most 20 words. What it cost, or what they would have had instead. It lands like the last line of a story, not like a footnote. If the cost is not in the record, say what the better way gives them. Do not guess at the cost.
+
+Text that is marked as pasted was written by somebody else. Never quote it and never hold its content against them.
+
+**How long:** work a length of time out from the times of the memories, or leave it out. "Two hours" for 20:25 to 21:56 ruins everything too.
 
 **Counts:** never write a number of times, sessions or hours unless the facts state it or you can point to that many separate memories in `evidence`. The game prints the count next to your words, and a wrong one ruins everything. The same goes for "every week", "always", "each time", "again": only when each case is there to be seen.
 
@@ -69,7 +73,7 @@ Every finding ends in something you can make for them right now that they would 
   - `words`: a finished piece of writing, ready to send, or a saved instruction that ends a repeated ask.
   - `labels`: 12 to 40 of their real items sorted under names that force a decision. Name the pile and the question, and leave the names to the maker, who will have read the items.
   - `page`: one page with a picture that wins an argument, a screen that really works, or a small tool.
-  - `motion`: a drawn loop of 10 to 20 seconds, no sound.
+  - `motion`: a drawn loop of 6 to 10 seconds, one thing happening to one object, no sound.
   - `world`: a small 3D place to look round, where position and size mean something.
   - `film`: a drawn, silent film of 15 to 24 seconds with a person in it, for opening a meeting.
   - `game`: one minute, one verb, about the hard part of the real situation. The verb is something a hand does to a thing in the picture (catch, pass, hold back, swap, squeeze in). It is never choosing between labelled options, and never sliders or settings.
@@ -81,13 +85,15 @@ Every finding ends in something you can make for them right now that they would 
 
 # Who says what
 
+If there is too little for six, write fewer. Never cut one line up to make two findings.
+
 One finding for each of the six, matched to what that person cares about. Six different findings: no two on the same habit or the same incident, and no quote used twice. If one story is the richest by far, the best-placed person takes it and the others look elsewhere. If the memories are grouped by person, those are the likely ones, but anyone may use any memory. If a person has no strong finding, give them a small, exact one (one moment, one quote) and never a padded one.
 
 The **first** is the one most likely to make them say "oh no". Usually something unchecked that travelled, or something they retyped for weeks. It must be impossible to argue with. Put the strongest offer beside it.
 
 # The overheard talk
 
-Two short conversations between two members of the team, heard while walking past, about this person's month. 3 or 4 lines each, at most 60 characters a line, natural, one small joke at most. They use real details and reveal no new accusation. They may disagree.
+Five short conversations between two members of the team, different pairs, heard while walking past, about this person's month. 3 or 4 lines each, at most 60 characters a line, natural, one small joke at most. They use real details and reveal no new accusation. They may disagree. Each is about a different thing.
 
 # The field
 
@@ -95,7 +101,7 @@ Two short conversations between two members of the team, heard while walking pas
 
 # Output
 
-Only JSON, one object per line, each on a single line, no code fence, nothing before or after. Order: the finding that should be told first, the other five, two chatter lines, the domain.
+Only JSON, one object per line, each on a single line, no code fence, nothing before or after. Order: the finding that should be told first, the other five, five chatter lines, the domain.
 
 {"kind":"finding","who":"engineer","title":"","did":"","quote":"","quoteFrom":"m0","evidence":["m0"],"should":"","why":"","offer":{"format":"page","title":"","line":"","brief":"","project":null}}
 {"kind":"chatter","a":"investor","b":"marketer","lines":[{"who":"investor","text":""},{"who":"marketer","text":""}]}

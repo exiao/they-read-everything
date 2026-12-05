@@ -39,6 +39,7 @@ window.renderFrame = function (i) {} // draws frame i completely, from nothing
 - Motion: anticipate, act, settle. A slow push-in of 3 to 6 percent on held shots so that nothing is frozen. Cut on the action. At most one thing in a shot asks to be looked at.
 - Captions: 5 at most, 8 words at most, 44px or larger on the 1280 canvas, always in the same calm strip at the bottom, plain type with strong contrast, up for at least 2 seconds. Try it without: if the picture says it, cut the words.
 - First two seconds: something is already happening. No title card.
+- On a phone it is shown small: the person and the object each fill at least a third of the height in most shots.
 
 ## Limits
 

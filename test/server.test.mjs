@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createGame } from '../server/game.mjs';
-import { startProcess, killGroup, cleanEnv, run } from '../server/engines.mjs';
-import { kitFiles, writeKit, MARK } from '../server/kit.mjs';
+import { startProcess, killGroup, childEnv, run } from '../server/engines.mjs';
+import { kitFiles, writeKit } from '../server/kit.mjs';
 import { checkLabels, fileFromAnswer, doneLine } from '../server/make.mjs';
+import { forbidden, portable, seal } from '../server/seal.mjs';
+import { readMade, putMade } from '../server/web.mjs';
 import { fakeHome } from './helper.mjs';
 
 const call = (port, p, { method = 'GET', headers = {}, body } = {}) => new Promise((ok, no) => {
@@ -43,17 +45,37 @@ test('the two ports', async (t) => {
     const [w] = JSON.parse((await call(g.port, `/api/work${k}`)).body);
     const u = new URL(w.url); assert.equal(+u.port, g.madePort);
     const r = await call(g.madePort, u.pathname);
-    assert.equal(r.body, '<p>made</p>');
-    assert.match(r.headers['content-security-policy'], /default-src 'none'.*connect-src 'none'.*sandbox allow-scripts/);
+    assert.match(r.body, /^<!doctype html><script>.*<\/script><p>made<\/p>$/s, 'the guard is the first thing in the page');
+    assert.match(r.headers['content-security-policy'], /default-src 'none'.*connect-src 'none'.*trusted-types default.*sandbox allow-scripts/);
+    assert.equal((await call(g.madePort, u.pathname, { headers: { 'sec-fetch-dest': 'document' } })).code, 403, 'not as a page of its own');
+    h.put(`.ambition-team/work/${id}/v1/second.html`, 'left over'); assert.equal((await call(g.madePort, u.pathname.replace('index', 'second'))).code, 404);
     const base = u.pathname.replace('index.html', '');
     for (const p of ['../work.json', '..%2fwork.json', '%2e%2e/%2e%2e/outside.html', '..%5c..%5coutside.html', '.hidden.html', 'link.html', '../../../../secret.html', '', '%00index.html', '%zz']) assert.equal((await call(g.madePort, base + p)).code, 404, p);
     assert.equal((await call(g.madePort, u.pathname.replace(/\/m\/(w\w+)\/[\w-]{24}/, `/m/$1/${'A'.repeat(24)}`))).code, 404);
     assert.equal((await call(g.madePort, u.pathname, { headers: { host: 'evil.example' } })).code, 403);
     assert.equal((await call(g.madePort, `/api/hello${k}`)).code, 404);
     assert.equal((await call(g.madePort, u.pathname, { method: 'POST' })).code, 405);
-    const part = await call(g.madePort, u.pathname, { headers: { range: 'bytes=1-3' } });
-    assert.equal(part.code, 206); assert.equal(part.body, 'p>m');
+    h.put(`.ambition-team/work/${id}/v1/film.mp4`, '0123456');
+    const part = await call(g.madePort, u.pathname.replace('index.html', 'film.mp4'), { headers: { range: 'bytes=1-3' } });
+    assert.equal(part.code, 206); assert.equal(part.body, '123');
   });
+  await t.test('a link where a made file should be is not followed, for reading or writing', async () => {
+    const v = path.join(h.home, `.ambition-team/work/${id}/v1`), secret = path.join(h.home, 'secret.html'), page = path.join(v, 'index.html');
+    fs.rmSync(page); fs.symlinkSync(secret, page);
+    const [w] = JSON.parse((await call(g.port, `/api/work${k}`)).body);
+    assert.equal((await call(g.madePort, new URL(w.url).pathname)).code, 404); assert.equal((await call(g.port, `/api/work/${id}/copy${k}`)).code, 404);
+    assert.equal(readMade(v, 'index.html'), null); fs.rmSync(page); fs.linkSync(secret, page); assert.equal(readMade(v, 'index.html'), null, 'nor a second name for a file elsewhere');
+    putMade(v, 'index.html', 'new'); assert.equal(fs.readFileSync(secret, 'utf8'), 'no'); assert.equal(readMade(v, 'index.html').toString(), 'new');
+  });
+  await t.test('odd requests', async () => {
+    const post = (p, b) => call(g.port, `${p}${k}`, { method: 'POST', headers: json, body: JSON.stringify(b) });
+    assert.equal((await call(g.port, `/api/%E0%A4%A${k}`)).code, 400);
+    assert.equal((await post(`/api/work/${id}/bigger`, { format: 'words' })).code, 400, 'words are not bigger than a page');
+    assert.equal((await post('/api/reads', { id: 'claude', on: false })).code, 200); assert.equal(JSON.parse((await call(g.port, `/api/hello${k}`)).body).engines.find((e) => e.id === 'claude').read, false); await post('/api/reads', { id: 'claude', on: true });
+    assert.equal((await post('/api/own', {})).code, 400);
+  });
+  await t.test('the same game twice: the second one finds the first', async () => {
+    await assert.rejects(createGame({ home: h.home, quiet: true }), { code: 'open', url: g.url });  });
   await t.test('keep, events from the start, unknown work', async () => {
     assert.equal(JSON.parse((await call(g.port, `/api/work/${id}/keep${k}`, { method: 'POST', headers: json, body: '{}' })).body).kept, true);
     assert.match((await call(g.port, `/api/work/${id}/events${k}`)).body, /event: status[\s\S]*event: ready/);
@@ -67,12 +89,12 @@ test('the two ports', async (t) => {
     const files = JSON.parse((await call(g.port, `/api/kit${k}`)).body).files;
     assert.equal(files.length, 6); assert.ok(files.every((f) => f.path.startsWith(h.home)));
     assert.equal(fs.readFileSync(file, 'utf8').includes('hello there'), true);
-    process.env.TEAM_HOME = h.home; const g2 = await createGame({ quiet: true }); delete process.env.TEAM_HOME;
+    process.env.TEAM_HOME = h.home; const g2 = await createGame({ quiet: true, sample: true }); delete process.env.TEAM_HOME;
     assert.ok(g2.dir.startsWith(h.home)); await g2.close();
   });
 });
 
-test('skills: a file the game did not write is never replaced', () => {
+test('skills: a file the game did not write, or they have changed, is never replaced', () => {
   const h = fakeHome(), mine = h.put('.claude/skills/team-designer/SKILL.md', 'my own designer'), elsewhere = h.put('elsewhere/SKILL.md', 'linked');
   fs.symlinkSync(path.dirname(elsewhere), path.join(h.home, '.claude/skills/team-engineer'));
   const people = ['designer', 'engineer', 'marketer'].map((id) => ({ id, name: id, description: `"${id}": one`, body: 'Body', makes: ['page'] }));
@@ -84,7 +106,8 @@ test('skills: a file the game did not write is never replaced', () => {
   assert.match(fs.readFileSync(r.paths[0], 'utf8'), /^---\nname: team-marketer\n[\s\S]*Shorter\./);
   rules = [{ text: 'Longer.' }];
   assert.equal(writeKit(o).paths.length, 1, 'its own file is brought up to date');
-  assert.ok(fs.readFileSync(r.paths[0], 'utf8').includes(MARK)); assert.ok(kitFiles(o)[2].text.includes('Longer.'));
+  assert.ok(kitFiles(o)[2].text.includes('Longer.')); assert.ok(!kitFiles({ ...o, sample: true })[2].text.includes('Longer.'), 'what somebody made up taught them stays in the sample');
+  fs.appendFileSync(r.paths[0], '\nmy own line\n'); assert.equal(writeKit(o).paths.length, 0); assert.match(fs.readFileSync(r.paths[0], 'utf8'), /my own line/);
   h.done();
 });
 
@@ -99,10 +122,18 @@ test('stopping a job stops everything it started', async () => {
   const ctl = new AbortController(); ctl.abort();
   await assert.rejects(run({ id: 'nothing', signal: ctl.signal }), { code: 'missing' });
 });
-test('a child agent does not inherit the marks of this one', () => {
-  const e = cleanEnv({ CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', CODEX_THREAD_ID: 'x', CODEX_HOME: '/c', HOME: '/h', TEAM_HOME: '/t', STRIPE_SECRET_KEY: 'x', GITHUB_TOKEN: 'x', OPENAI_API_KEY: 'x' });
-  assert.deepEqual(Object.keys(e).sort(), ['CODEX_HOME', 'HOME', 'PATH']);
-  assert.deepEqual(Object.keys(cleanEnv({ OPENAI_API_KEY: 'x', ANTHROPIC_API_KEY: 'x' }, 'codex')).sort(), ['OPENAI_API_KEY', 'PATH']);
+test('a child agent gets the basics and its own sign-in, nothing else', () => {
+  const env = { CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', CODEX_THREAD_ID: 'x', CODEX_HOME: '/c', HOME: '/h', TEAM_HOME: '/t', OPENAI_API_KEY: 'o', ANTHROPIC_API_KEY: 'a', STRIPE_SECRET_KEY: 's', GITHUB_TOKEN: 'g', AWS_SECRET_ACCESS_KEY: 'w', LANG: 'en' };
+  assert.deepEqual(Object.keys(childEnv('codex', env)).sort(), ['CODEX_HOME', 'HOME', 'LANG', 'OPENAI_API_KEY', 'PATH']);
+  assert.deepEqual(Object.keys(childEnv('claude', env)).sort(), ['ANTHROPIC_API_KEY', 'HOME', 'LANG', 'PATH']);
+  assert.deepEqual(Object.keys(childEnv(null, env)).sort(), ['HOME', 'LANG', 'PATH']);
+  assert.ok(childEnv('claude', { ...env, CLAUDE_CODE_USE_BEDROCK: '1' }).AWS_SECRET_ACCESS_KEY, 'Bedrock signs in with them');
+});
+test('made pages: the ways round the seal are named, and gone from what is served', () => {
+  const bad = '<!doctype html>\n<html><head><link rel="preconnect" href="//x"><meta http-equiv="refresh" content="0;//x"></head><iframe srcdoc="x"></iframe><script>new RTCPeerConnection()</script>';
+  assert.deepEqual(forbidden(bad), ['<link>', '<iframe>', 'RTCPeerConnection']); assert.deepEqual(forbidden('<p>a link in a frame</p>'), []);
+  const s = seal(bad); assert.doesNotMatch(s, /<link|<iframe srcdoc|http-equiv="refresh/); assert.match(seal('<p>x</p><script>el.textContent = "<iframe>"</script>'), /"<iframe>"/, 'words in a script stay as written'); assert.equal(s.split('\n').length, bad.split('\n').length, 'line numbers in errors stay right');
+  assert.match(portable('<!doctype html><p>"a" & b</p>', 'T <x>'), /Content-Security-Policy[^>]*connect-src 'none'[\s\S]*sandbox="allow-scripts allow-pointer-lock"[\s\S]*&quot;a&quot; &amp; b/);
 });
 
 test('a redo that fails leaves the version they had', async () => {
@@ -134,11 +165,4 @@ test('two folders with the same name are never read as one', async () => {
   const of = (...l) => countFacts(l, l.map((a) => ({ id: a.id, asks: 1 })), l.map((a) => ({ asks: [a] }))).projects[0].path;
   assert.equal(of(ask('1', '/a/dashboard'), ask('2', '/b/dashboard')), null);
   assert.equal(of(ask('1', '/a/dashboard'), ask('2', '/a/dashboard')), '/a/dashboard');
-});
-test('links a maker leaves are removed, and pages with a way out are named', async () => {
-  const { dropLinks, WAY_OUT } = await import('../server/make.mjs');
-  const h = fakeHome(); h.put('secret.txt', 'no'); h.put('v1/a/ok.md', 'yes');
-  fs.symlinkSync(path.join(h.home, 'secret.txt'), path.join(h.home, 'v1/a/work.md')); dropLinks(path.join(h.home, 'v1'));
-  assert.deepEqual(fs.readdirSync(path.join(h.home, 'v1/a')), ['ok.md']); assert.ok(fs.existsSync(path.join(h.home, 'secret.txt')));
-  assert.ok(WAY_OUT.test('new RTCPeerConnection()')); assert.ok(!WAY_OUT.test('<canvas></canvas><script>draw()</script>'));
 });

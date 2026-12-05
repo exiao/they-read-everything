@@ -39,7 +39,7 @@ Valid JSON, UTF-8, no comments, nothing else in the folder.
 6. **Copy items, do not improve them.** Original spelling, trimmed with … if long. Never merge two into one and never write one yourself.
 7. `why` says what in this item put it there. Not a restatement of the label.
 
-Order `labels` by what matters most. Order `rows` inside a label with the strongest example first. Count your columns and make sure that any number in `takeaway` is the number in the file.
+Order `labels` by what matters most. Order `rows` inside a label with the strongest example first. Count your columns and make sure that any number in `takeaway` is the number in the file. The game prints how many rows sit under each name, so a number in a `name`, `means` or `do` line is that count, or says that only some are shown ("5 of 31").
 
 ## What bad looks like
 

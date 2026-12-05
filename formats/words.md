@@ -24,7 +24,7 @@ Only from the job and the files you were given. Recount any number from its sour
 
 ## If it is an instruction they can reuse
 
-When the job is to end something they keep retyping, write it so an AI can follow it next time with nothing else: what to read, what to produce, the length, the order, what to leave out, every correction they have already given (in their words), how to check it, and one finished example made from real material. Say in the first line how to use it ("Paste this once into a file called ... and then just say ...").
+When the job is to end something they keep retyping, write it so an AI can follow it next time with nothing else: what to read, what to produce, the length, when it is needed (a weekday only if every date shows it), the order, what to leave out, every correction they have already given (in their words), how to check it, and one finished example made from real material. Say in the first line how to use it ("Paste this once into a file called ... and then just say ...").
 
 ## What bad looks like
 

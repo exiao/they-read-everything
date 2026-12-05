@@ -44,17 +44,19 @@ export function retrieve(memories, { focus = [], topic = '', now = new Date().to
 /** What happened in the game: rules they earned, things kept, sent back, said, or called wrong. */
 export function createStore(dir) {
   const file = path.join(dir, 'memory.json');
-  const d = { rules: {}, memories: [], wrong: [], told: [], offers: {}, talks: {}, engine: null, ...readJson(file, {}) };
+  const d = { rules: {}, memories: [], wrong: [], told: [], offers: {}, talks: {}, engine: null, skip: [], ending: null, ...readJson(file, {}) };
   const save = () => writeJson(file, d);
   const store = {
     data: d, dir, save,
-    rules: (who) => d.rules[who] ?? [],
-    addRule(who, text, from) {
-      const t = redact(squash(text)).slice(0, 300); if (!t) return null;
-      const r = { text: t, from, at: new Date().toISOString() };
-      d.rules[who] = [...store.rules(who).filter((x) => x.text.toLowerCase() !== t.toLowerCase()), r].slice(-20);
-      save(); return r;
+    /** What they told this person, and what they told somebody else that holds for everybody. */
+    rules: (who) => Object.entries(d.rules).flatMap(([by, l]) => l.filter((r) => by === who || r.all).map((r) => ({ ...r, by }))).sort((a, b) => (a.at < b.at ? -1 : 1)),
+    addRule(who, text, from, all = false) {
+      const t = typeof text === 'string' ? redact(squash(text)).slice(0, 300) : ''; if (!t) return null;
+      const r = { text: t, from, at: new Date().toISOString(), all };
+      d.rules[who] = [...(d.rules[who] ?? []).filter((x) => x.text.toLowerCase() !== t.toLowerCase()), r].slice(-20);
+      save(); return { ...r, by: who };
     },
+    shareRule(who, text) { const r = d.rules[who]?.find((x) => x.text === text); if (!r || r.all) return false; r.all = true; save(); return true; },
     /** who = null: the whole room knows. */
     remember(who, kind, text, importance = 6) {
       d.memories.push({ id: newId('g'), who, kind, text: redact(squash(text)).slice(0, 500), t: new Date().toISOString(), importance });

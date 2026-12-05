@@ -36,6 +36,7 @@ export const SPOTS = {
   shelf: { at: [272, 102], box: [214, 60, 124, 30] },
   whiteboard: { at: [390, 90], box: [350, 8, 78, 50] },
   film: { at: [458, 136], box: [440, 4, 90, 54] },
+  cat: { at: [270, 190], box: [222, 156, 44, 34] },
   sofa: { at: [272, 290], box: [236, 282, 72, 26] },
 };
 export const GATHER = { // a loose half circle at the whiteboard: x, y, direction faced

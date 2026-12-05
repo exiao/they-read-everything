@@ -10,9 +10,13 @@ if (o.help) {
   console.log('node server.mjs\n  --sample       a made-up month instead of your own chats\n  --data <dir>   read the chats in another home folder\n  --days 30      how far back to read\n  --port 4747\n  --no-open      do not open the browser');
   process.exit(0);
 }
-const game = await createGame({ sample: o.sample, dataHome: o.data, days: Math.min(365, Math.max(1, parseInt(o.days, 10) || 30)), port: parseInt(o.port, 10) || 0 });
+const show = (url) => { if (o['no-open']) return; const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]; spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); };
+const game = await createGame({ sample: o.sample, dataHome: o.data, days: Math.min(365, Math.max(1, parseInt(o.days, 10) || 30)), port: parseInt(o.port, 10) || 0 }).catch((e) => {
+  if (e.code !== 'open') throw e;
+  console.log(`The team is already in:  ${e.url}`); show(e.url); setTimeout(() => process.exit(0), 500); return new Promise(() => {});
+});
 console.log(`The team is in:  ${game.url}\nStop with Ctrl+C.`);
-if (!o['no-open']) { const [cmd, args] = process.platform === 'darwin' ? ['open', [game.url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', game.url]] : ['xdg-open', [game.url]]; spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); }
+show(game.url);
 
 let closing = false;
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, async () => { if (closing) process.exit(1); closing = true; await Promise.race([game.close(), new Promise((r) => setTimeout(r, 2000))]); process.exit(0); });

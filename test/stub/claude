@@ -13,6 +13,8 @@ const tag = (name) => new RegExp(`<${name}[^>]*>\\n?([\\s\\S]*?)\\n?</${name}>`)
 
 if (arg('--tools') === 'Read,Write,Edit,Glob,Grep') await make();
 else if (system.includes('You check what one colleague')) check();
+else if (system.includes('They have told you that something')) correct();
+else if (system.includes('standing together in the room')) ending();
 else if (system.includes('six members of a small studio')) await read();
 else await talk();
 
@@ -25,10 +27,12 @@ async function read() {
   end('');
 }
 function check() { const f = JSON.parse(tag('finding')); const t = JSON.stringify({ ok: true, title: f.title, did: f.did.replace(' every week', ''), should: f.should, why: f.why }); delta(t); end(t); }
+function correct() { const said = tag('correction'); delta(`You say: ${said}\nCLAIM ${JSON.stringify(/drop it/.test(said) ? { keep: false } : { keep: true, did: 'You had it dry by Tuesday.' })}`); end(''); }
+function ending() { for (const who of ['investor', 'designer', 'marketer', 'expert', 'engineer', 'storyteller']) delta(`${JSON.stringify({ who, text: `The ${who} says one thing.` })}\n`); delta(JSON.stringify({ title: 'A month of wet dogs' })); end(''); }
 async function talk() {
-  const said = /They say to you now: (.*)/.exec(prompt)?.[1] ?? '', name = /broken/.test(said) ? 'A broken thing' : /slow/.test(said) ? 'A slow thing' : 'Your own idea';
+  const said = /They say to you now: (.*)/.exec(prompt)?.[1] ?? '', name = /from now on/.test(said) ? (delta('\nRULE {"text":"Under 60 words for Margo","everyone":true}\n'), 'x') : /broken/.test(said) ? 'A broken thing' : /slow/.test(said) ? 'A slow thing' : 'Your own idea';
   for (const w of 'I saw that. Here is what I would do.'.split(/(?<= )/)) { delta(w); await wait(30); }
-  if (/make|write/i.test(said)) delta(`\nOFFER ${JSON.stringify({ format: 'words', title: name, line: 'I will make it.', brief: said, project: null })}`);
+  if (/make|write/i.test(said)) delta(`\nOFFER ${JSON.stringify({ format: /animation/.test(said) ? 'motion' : 'words', title: name, line: 'I will make it.', brief: said, project: null })}`);
   end('');
 }
 async function make() {
@@ -48,6 +52,6 @@ async function make() {
   out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: JSON.stringify(`/* say: Drawing the part they look at first. */ ${text}`) } } });
   fs.writeFileSync(file, text);
   out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: file } }] } });
-  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, rulesUsed: rules.startsWith('1.') ? [1] : [] })}`;
+  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], everyone: /Never more/.test(fix) })}`;
   say(done); end(done);
 }
