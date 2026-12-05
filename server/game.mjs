@@ -10,7 +10,7 @@ import { listLogs, scanLogs } from './logs.mjs';
 import { weigh, countAsks } from './asks.mjs';
 import { createStore, readJson, writeJson } from './memory.mjs';
 import { loadCast } from './cast.mjs';
-import { detect, chooseEngine, warmUp, startedFrom, sweep, EngineError, killAll } from './engines.mjs';
+import { detect, chooseEngine, engineFor, reviewerFor, warmUp, startedFrom, sweep, EngineError, killAll } from './engines.mjs';
 import { readMissions, publicMission, landsFor } from './read.mjs';
 import { makePlan } from './plan.mjs';
 import { talkTo } from './talk.mjs';
@@ -107,7 +107,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   }
   const engineNow = () => { const id = chooseEngine(engines, store.data.engine); if (!id) throw new EngineError('missing', 'There is no Claude Code, Codex or Gemini on this computer.', 'claude'); return id; };
 
-  const works = createWorkshop({ dir, cast, store, engineNow, context: () => ({ asks, now: now(), read, firstName }), madeUrl: (id, v, file) => `http://127.0.0.1:${madePort}/m/${id}/${sign(id)}/v${v}/${file}` });
+  const works = createWorkshop({ dir, cast, store, engineNow, engineFor: (kind) => engineFor(kind, engines, engineNow()), canWatch: () => engines.some((e) => e.id === 'gemini' && e.installed), context: () => ({ asks, now: now(), read, firstName }), madeUrl: (id, v, file) => `http://127.0.0.1:${madePort}/m/${id}/${sign(id)}/v${v}/${file}` });
 
   // One scan at a time; everyone who opens /api/scan hears it from the start.
   function startScan() {
@@ -139,7 +139,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
         result.engine = engineNow();
         emit('reading', { engine: result.engine });
         const t0 = Date.now();
-        const out = await readMissions({ engine: result.engine, cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
+        const out = await readMissions({ engine: result.engine, reviewer: reviewerFor(engines, result.engine), cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
         result.domain = out.domain; result.left = out.left; counts.readMs = Date.now() - t0; counts.dropped = out.dropped;
         if (!out.missions.length) throw new EngineError('failed', 'The answer had nothing in it that could be checked.', result.engine);
         publish(); saveRead();

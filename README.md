@@ -7,7 +7,7 @@ A game that plays out the article "How to be more ambitious with AI": delegate i
 Paste this into Claude Code, Codex or Gemini:
 
 ```
-Open https://they-read-everything.surge.sh/llms.txt and follow the instructions to set up How to be ambitious with AI, a game, on my computer.
+Open https://ambitious-with-ai.surge.sh/llms.txt and follow the instructions to set up How to be ambitious with AI, a game, on my computer.
 ```
 
 Or do it yourself:
@@ -56,3 +56,7 @@ The first checks redaction, log reading, mission checks against logs, worktree a
 
 
 The team's memory and top-down tile-world look (each person with a name and an emoji for what they are doing now) follow Park et al., [Generative Agents](https://arxiv.org/abs/2304.03442).
+
+## Who does which work
+
+When more than one coding agent is installed, each kind of work goes to the one best suited to it: writing to Gemini, pages, games and films to Claude, code and tables to Codex, and the second review (the fact check of each mission) to Codex. Gemini also watches each film and its notes become the suggested comments. The reading, plans and talk use the agent you chose. With one agent installed, it does everything. The routing is `ROUTE` in `server/engines.mjs`.

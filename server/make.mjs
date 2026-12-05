@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, canReadFolders } from './engines.mjs';
+import { run, canReadFolders, watchFilm } from './engines.mjs';
 import { retrieve, readJson, writeJson } from './memory.mjs';
 import { fill, askLine, dayOf } from './prompts.mjs';
 import { folderTexts, packFolder } from './folder.mjs';
@@ -120,7 +120,7 @@ export function tryPage(dir, changed) {
   return null;
 }
 
-export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }) {
+export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, engineFor = () => engineNow(), canWatch = () => false }) {
   const root = path.join(dir, 'work'), works = new Map(), queue = [];
   let running = 0;
   for (const id of fs.existsSync(root) ? fs.readdirSync(root) : []) {
@@ -195,7 +195,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
     }
   }
   function enqueue(w, correction = null) {
-    w.ctl = new AbortController(); w.timedOut = false; w.log = []; w.correction = correction; w.engine = engineNow(); w.startedAt = new Date().toISOString();
+    w.ctl = new AbortController(); w.timedOut = false; w.log = []; w.correction = correction; w.engine = engineFor(w.kind); w.startedAt = new Date().toISOString();
     status(w, 'queued'); queue.push(w); pump();
   }
 
@@ -343,6 +343,8 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow }
         let last = 0; fs.rmSync(path.join(vdir(w), 'film.mp4'), { recursive: true, force: true });
         w.film = await renderFilm(madeUrl(w.id, w.version, name), path.join(vdir(w), 'film.mp4'), { signal: w.ctl.signal, onFrame: (n, total) => { if (Date.now() - last > 1500) { last = Date.now(); say(`Drawing picture ${n} of ${total}`, true); } } }).catch((e) => { if (w.ctl.signal.aborted) throw e; return false; });
       }
+      // Gemini watches the film and its notes become the suggested comments (video understanding goes to Gemini).
+      if (w.film && canWatch()) { say('Gemini is watching the film'); const notes = await watchFilm(path.join(vdir(w), 'film.mp4'), { signal: w.ctl.signal }); if (notes?.length) { w.suggest = suggestions(notes); w.watched = 'gemini'; } }
       if (w.ctl.signal.aborted) throw new Error('Stopped.');
       // Delivered: it lands where they work, on its own. Code is already on its branch.
       if (w.mode === 'folder' && w.project?.path) w.landed = landFile(w);

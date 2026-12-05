@@ -70,3 +70,11 @@ test('a plan that falls back to the title never shows a secret in it', async () 
   const out = planLine('', 'Rotate key sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ012345 today.');
   assert.doesNotMatch(out, /ABCDEFGHIJKLMNOP/);
 });
+
+test('work goes to the agent the model-selection skill names, when it is on this computer', async () => {
+  const { engineFor, reviewerFor } = await import('../server/engines.mjs');
+  const all = ['claude', 'codex', 'gemini'].map((id) => ({ id, installed: true })), only = [{ id: 'claude', installed: true }];
+  assert.deepEqual(['doc', 'page', 'film', 'code', 'table'].map((k) => engineFor(k, all, 'claude')), ['gemini', 'claude', 'claude', 'codex', 'codex']);
+  assert.deepEqual(['doc', 'code'].map((k) => engineFor(k, only, 'claude')), ['claude', 'claude'], 'otherwise the player\'s own');
+  assert.equal(reviewerFor(all, 'claude'), 'codex'); assert.equal(reviewerFor(all, 'codex'), 'codex'); assert.equal(reviewerFor(only, 'claude'), 'claude');
+});

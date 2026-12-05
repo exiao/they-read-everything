@@ -192,7 +192,7 @@ async function memoriesFor(asks, { cast, now }) {
  * -> { missions, domain, dropped: {reason: n}, left: [{who, title, reason}] }. onMission(m) is called for each that passes, in order.
  * workRoot: where jobs without a folder keep their files (for `lands`).
  */
-export async function readMissions({ engine, cwd, cast, store, asks, now, days, projects, firstName, workRoot, signal, onBoard = [], onMission = () => {} }) {
+export async function readMissions({ engine, reviewer = engine, cwd, cast, store, asks, now, days, projects, firstName, workRoot, signal, onBoard = [], onMission = () => {} }) {
   const byId = new Map(asks.map((a) => [a.id, a])), memories = await memoriesFor(asks, { cast, now });
   if (signal?.aborted) throw Object.assign(new Error('Stopped.'), { code: 'stopped' });
   const shown = await projectsOnDisk(projects);
@@ -211,7 +211,7 @@ export async function readMissions({ engine, cwd, cast, store, asks, now, days, 
   const take = (raw) => {
     if (raw.kind === 'domain' || (raw.domain && !raw.who)) { out.domain = speech(raw.domain, 60); return; }
     if (!raw.who) return;
-    const checked = checkMission(raw, ctx).then(async ({ mission, reason }) => { if (!mission) return { m: null, reason }; const m = await factCheck(mission, { engine, cwd, cast, asks, days, now, signal }); if (m?.tooLong) return { m: null, reason: 'chat too long to check' }; return { m: m && settle(m, ctx), reason: 'check' }; });
+    const checked = checkMission(raw, ctx).then(async ({ mission, reason }) => { if (!mission) return { m: null, reason }; const m = await factCheck(mission, { engine: reviewer, cwd, cast, asks, days, now, signal }); if (m?.tooLong) return { m: null, reason: 'chat too long to check' }; return { m: m && settle(m, ctx), reason: 'check' }; });
     checked.catch(() => {});
     said = said.then(async () => {
       const { m, reason } = await checked.catch((e) => ({ m: null, reason: e.message })); if (!m) return drop(reason, raw);

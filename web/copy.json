@@ -38,7 +38,7 @@
   "end.teach": "Teach my AI",
   "end.taught": "Written to these files",
   "end.own": "Paste this into your coding agent to play your month.",
-  "own.prompt": "Open https://they-read-everything.surge.sh/llms.txt and follow the instructions to set up How to be ambitious with AI, a game, on my computer.",
+  "own.prompt": "Open https://ambitious-with-ai.surge.sh/llms.txt and follow the instructions to set up How to be ambitious with AI, a game, on my computer.",
   "rec.none": "Not part of this recording.",
   "rec.note": "The note actually sent in this recording.",
   "rec.speed": "Sped up. Real run took {time}.",

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fakeHome } from './helper.mjs';
 
-process.env.PATH = `${path.join(import.meta.dirname, 'stub')}${path.delimiter}${process.env.PATH}`; // read once, when engines.mjs loads
+process.env.PATH = `${path.join(import.meta.dirname, 'stub')}${path.delimiter}${process.env.PATH}`; process.env.TEAM_AGENT_DIRS = path.join(import.meta.dirname, 'stub'); // only the stub Claude: no real Codex or Gemini gets routed work. Read once, when engines.mjs loads
 const { createGame } = await import('../server/game.mjs');
 
 const h = fakeHome();

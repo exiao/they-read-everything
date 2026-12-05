@@ -11,7 +11,9 @@ const SIGN_IN = { claude: 'claude', codex: 'codex login', gemini: 'agy' };
 
 const DIRS = [...(process.env.PATH ?? '').split(path.delimiter), path.join(os.homedir(), '.local/bin'), path.join(os.homedir(), '.claude/local'), '/opt/homebrew/bin', '/usr/local/bin'];
 const exts = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
-export function which(name) { for (const d of DIRS) for (const e of exts) { const p = path.join(d, name + e); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* next */ } } return null; }
+// TEAM_AGENT_DIRS: look for agents only there (the tests use it so that no real agent on this computer gets their work).
+const AGENT_DIRS = process.env.TEAM_AGENT_DIRS ? process.env.TEAM_AGENT_DIRS.split(path.delimiter) : DIRS;
+export function which(name) { for (const d of AGENT_DIRS) for (const e of exts) { const p = path.join(d, name + e); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* next */ } } return null; }
 
 /**
  * What a child process may know: the basics, and what its own sign-in needs. Never the whole environment, which is full of
@@ -177,6 +179,28 @@ const ADAPTERS = {
   },
 };
 
+/**
+ * Gemini watches a finished film and says what to change: video understanding, as the model-selection skill has it. The film
+ * is copied alone into an empty folder; Gemini may only read there (no shell, no writing, no web, no tools from elsewhere).
+ * Returns up to three short notes, or null.
+ */
+export async function watchFilm(file, { signal, timeoutMs = 180000 } = {}) {
+  const bin = which('agy'); if (!bin || !fs.existsSync(file)) return null;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-watch-')); fs.copyFileSync(file, path.join(dir, 'film.mp4'));
+  const deny = ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)', 'search_web(*)'];
+  const prompt = 'Watch film.mp4 in this folder, all of it, picture and sound. Reply with only a JSON array of at most three notes, each at most 6 words, each one thing to change that a viewer would notice (clipped text, unreadable caption, timing, a missing beat). [] if nothing needs changing. Read no other file.';
+  try {
+    const out = await new Promise((ok, no) => {
+      const p = spawn(bin, ['-p', prompt, '--output-format', 'json', '--sandbox', '--disable-slash-commands', '--settings', JSON.stringify({ permissions: { deny } }), '--print-timeout', `${Math.round(timeoutMs / 1000)}s`], { cwd: dir, env: childEnv('gemini'), stdio: ['ignore', 'pipe', 'ignore'] });
+      let buf = ''; p.stdout.on('data', (d) => { buf += d; }); p.on('error', no); p.on('close', () => ok(buf));
+      const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs + 5000); p.on('close', () => clearTimeout(t));
+      signal?.addEventListener('abort', () => p.kill('SIGKILL'), { once: true });
+    });
+    const said = JSON.parse(out).response ?? '', arr = JSON.parse(/\[[\s\S]*\]/.exec(said)?.[0] ?? 'null');
+    return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : null;
+  } catch { return null; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 export const warmUp = (id) => { if (ADAPTERS[id]?.bin()) ADAPTERS[id].prepare?.(); };
 export const canReadFolders = (id) => !!ADAPTERS[id]?.folders;
 
@@ -228,6 +252,15 @@ export async function detect(files, versions = new Map()) {
     return { id, label: LABEL[id], installed: !!bin, version: versions.get(id) ?? null, sessions: mine.length, lastUsed: last ? new Date(last).toISOString() : null, share: Math.round((mine.length / total) * 100) / 100 };
   }));
 }
+/**
+ * Who does which work, as the author's model-selection skill recommends: writing goes to Gemini, pages, worlds, games and
+ * films (UI and animation) to Claude, code and tables to Codex, and Codex also gives the second review (the fact check).
+ * Only an agent that is on this computer; otherwise the player's own choice does it.
+ */
+export const ROUTE = { doc: 'gemini', page: 'claude', world: 'claude', game: 'claude', film: 'claude', code: 'codex', table: 'codex' };
+export const engineFor = (kind, engines, fallback) => (engines.some((e) => e.id === ROUTE[kind] && e.installed) ? ROUTE[kind] : fallback);
+export const reviewerFor = (engines, main) => (main !== 'codex' && engines.some((e) => e.id === 'codex' && e.installed) ? 'codex' : main);
+
 export function chooseEngine(engines, saved, from = startedFrom()) {
   const ok = engines.filter((e) => e.installed);
   return (ok.find((e) => e.id === saved) ?? ok.find((e) => e.id === from) ?? [...ok].sort((a, b) => b.sessions - a.sessions)[0])?.id ?? null;
