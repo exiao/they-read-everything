@@ -13,7 +13,11 @@ const DIRS = [...(process.env.PATH ?? '').split(path.delimiter), path.join(os.ho
 const exts = process.platform === 'win32' ? ['.cmd', '.exe', ''] : [''];
 // TEAM_AGENT_DIRS: look for agents only there (the tests use it so that no real agent on this computer gets their work).
 const AGENT_DIRS = process.env.TEAM_AGENT_DIRS ? process.env.TEAM_AGENT_DIRS.split(path.delimiter) : DIRS;
-export function which(name) { for (const d of AGENT_DIRS) for (const e of exts) { const p = path.join(d, name + e); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* next */ } } return null; }
+const look = (dirs, name) => { for (const d of dirs) for (const e of exts) { const p = path.join(d, name + e); try { fs.accessSync(p, fs.constants.X_OK); if (fs.statSync(p).isFile()) return p; } catch { /* next */ } } return null; };
+/** A tool such as ffmpeg or Chrome, wherever it is. */
+export const which = (name) => look(DIRS, name);
+/** A coding agent: only in TEAM_AGENT_DIRS when that is set. */
+const agent = (name) => look(AGENT_DIRS, name);
 
 /**
  * What a child process may know: the basics, and what its own sign-in needs. Never the whole environment, which is full of
@@ -95,7 +99,7 @@ const abs = (p) => { try { return fs.realpathSync(p); } catch { return path.reso
 
 const ADAPTERS = {
   claude: {
-    bin: () => which('claude'),
+    bin: () => agent('claude'),
     folders: true,
     start({ job, systemFile, prompt, cwd, tools, readDirs }) {
       const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--system-prompt-file', systemFile, '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--model', CLAUDE_MODEL[job], '--effort', EFFORT[job]];
@@ -126,7 +130,7 @@ const ADAPTERS = {
     },
   },
   codex: {
-    bin: () => which('codex'),
+    bin: () => agent('codex'),
     folders: true,
     start({ job, system, prompt, cwd, tools, readDirs }) {
       const extra = ['--disable', 'apps', '--disable', 'plugins', '--disable', 'skill_search', '--disable', 'multi_agent', '--disable', 'memories', '--disable', 'browser_use', '--disable', 'computer_use', '--disable', 'image_generation'];
@@ -155,7 +159,7 @@ const ADAPTERS = {
     },
   },
   gemini: {
-    bin: () => which('agy') ?? which('gemini'),
+    bin: () => agent('agy') ?? agent('gemini'),
     // Its file rules can be refused but not narrowed to one folder in print mode, so it gets no folder at all:
     // every tool is denied and the finished file comes back as text. Web search has no deny rule; a search ends the run.
     folders: false,
@@ -185,20 +189,22 @@ const ADAPTERS = {
  * Returns up to three short notes, or null.
  */
 export async function watchFilm(file, { signal, timeoutMs = 180000 } = {}) {
-  const bin = which('agy'); if (!bin || !fs.existsSync(file)) return null;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-watch-')); fs.copyFileSync(file, path.join(dir, 'film.mp4'));
+  const bin = agent('agy'); if (!bin || !fs.existsSync(file) || timeoutMs < 20000) return null;
+  let dir = null;
+  const clean = () => { try { if (dir) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* the temp folder goes with the next sweep */ } };
+  try { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-watch-')); fs.copyFileSync(file, path.join(dir, 'film.mp4')); } catch { clean(); return null; }
   const deny = ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'read_url(*)', 'execute_url(*)', 'mcp(*)', 'search_web(*)'];
   const prompt = 'Watch film.mp4 in this folder, all of it, picture and sound. Reply with only a JSON array of at most three notes, each at most 6 words, each one thing to change that a viewer would notice (clipped text, unreadable caption, timing, a missing beat). [] if nothing needs changing. Read no other file.';
   try {
     const out = await new Promise((ok, no) => {
       const p = spawn(bin, ['-p', prompt, '--output-format', 'json', '--sandbox', '--disable-slash-commands', '--settings', JSON.stringify({ permissions: { deny } }), '--print-timeout', `${Math.round(timeoutMs / 1000)}s`], { cwd: dir, env: childEnv('gemini'), stdio: ['ignore', 'pipe', 'ignore'] });
-      let buf = ''; p.stdout.on('data', (d) => { buf += d; }); p.on('error', no); p.on('close', () => ok(buf));
+      let buf = ''; p.stdout.on('data', (d) => { buf += d; }); p.on('error', no); p.on('close', (code) => (code === 0 ? ok(buf) : no(new Error(`exit ${code}`)))); // notes only from a review that finished
       const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs + 5000); p.on('close', () => clearTimeout(t));
       signal?.addEventListener('abort', () => p.kill('SIGKILL'), { once: true });
     });
     const said = JSON.parse(out).response ?? '', arr = JSON.parse(/\[[\s\S]*\]/.exec(said)?.[0] ?? 'null');
     return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : null;
-  } catch { return null; } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } catch { return null; } finally { clean(); }
 }
 
 export const warmUp = (id) => { if (ADAPTERS[id]?.bin()) ADAPTERS[id].prepare?.(); };
@@ -259,6 +265,8 @@ export async function detect(files, versions = new Map()) {
  */
 export const ROUTE = { doc: 'gemini', page: 'claude', world: 'claude', game: 'claude', film: 'claude', code: 'codex', table: 'codex' };
 export const engineFor = (kind, engines, fallback) => (engines.some((e) => e.id === ROUTE[kind] && e.installed) ? ROUTE[kind] : fallback);
+/** Errors that mean this agent cannot work right now (not signed in, not there, out of its limit): another agent can take the job. */
+export const cannotWork = (e) => ['signin', 'missing', 'limit'].includes(e?.code);
 export const reviewerFor = (engines, main) => (main !== 'codex' && engines.some((e) => e.id === 'codex' && e.installed) ? 'codex' : main);
 
 export function chooseEngine(engines, saved, from = startedFrom()) {

@@ -65,6 +65,7 @@ export function createStubApi() {
     recorded: false,
     hello: async () => ({ engines: [{ id: 'claude', label: 'Claude Code', installed: true, sessions: 44 }, { id: 'codex', label: 'Codex', installed: true, sessions: 12 }, { id: 'gemini', label: 'Gemini', installed: false }], engine: 'claude', from: 'claude', sample: true, hasRead: false }),
     setEngine: async () => ({}),
+    setRoute: async () => ({}),
     scan: (_, on) => play([[300, 'progress', { files: 10, totalFiles: 56 }], [700, 'progress', { files: 56, totalFiles: 56 }], [500, 'reading', {}],
       ...MISSIONS.map((m) => [900, 'mission', { mission: m }]), [400, 'done', { read: { missions: MISSIONS } }]], on),
     stop: async (id) => { board.delete(id); return { ok: true, left: [] }; },

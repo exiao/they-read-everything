@@ -67,6 +67,7 @@ export async function createRecordedApi(base) {
       return { engines: (rec.engines || []).filter((e) => e.id === ran).map((e) => ({ ...e, installed: true })), engine: ran, sample: true, hasRead: false };
     },
     async setEngine() {},
+    async setRoute() {},
     scan(_, on) { return play(rec.scan, speed(rec.scan, 20000), on); },
     async stop() { return { ok: true, left: [] }; },
     // Talking: only what was really typed in the run, and what came back.

@@ -11,7 +11,7 @@ import { markedStream } from './plan.mjs';
  * -> { said, mission | null }. `text` is already redacted. `history`: [{who, text}] of this conversation, oldest first.
  * The mission's quote is what they said just now, dated now, in the project the teammate chose.
  */
-export async function talkTo({ engine, cwd, cast, store, asks, board, made = 'none', projects, who, text, history = [], now, firstName, workRoot, signal, onDelta }) {
+export async function talkTo({ engine, engineFor = null, cwd, cast, store, asks, board, made = 'none', projects, who, text, history = [], now, firstName, workRoot, signal, onDelta }) {
   const p = cast.person(who), shown = await projectsOnDisk(projects);
   const memories = retrieve(asks, { focus: p.focus, topic: [text, ...history.map((h) => h.text)].join(' '), now, limit: 16, perGroup: 2 }).sort((a, b) => (a.t < b.t ? -1 : 1));
   const { system, prompt } = fill(cast.prompt('talk'), {
@@ -32,7 +32,7 @@ export async function talkTo({ engine, cwd, cast, store, asks, board, made = 'no
 
   // Their words now are the quote, as one typed line of a chat of its own.
   const ask = { id: 'said-now', t: now, engine, project: json.project ?? null, path: shown.find((x) => x.name === json.project)?.path ?? null, sessionId: 'talk', text: squash(text), group: null };
-  const ctx = { asks: [ask], byId: new Map([[ask.id, ask]]), cast, projects: shown, store, used: new Set(), load: new Map(), engine, workRoot };
+  const ctx = { asks: [ask], byId: new Map([[ask.id, ask]]), cast, projects: shown, store, used: new Set(), load: new Map(), engine, engineFor, workRoot };
   const { mission } = await checkMission({ ...json, who, quote: ask.text, quoteFrom: ask.id, evidence: [] }, ctx);
   return { said: speech(said, 500), mission: mission && settle({ ...mission, from: 'talk' }, ctx) };
 }

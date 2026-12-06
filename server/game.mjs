@@ -24,6 +24,9 @@ import { kitFiles, writeKit } from './kit.mjs';
 import { redact, speech } from './text.mjs';
 import { fromHere, send, fileIn, sendFile, sse, readBody, readMade, openMade } from './web.mjs';
 
+/** A board saved by an older build may hold the check's free-text reasons; they never leave the server. */
+const stripReasons = (r) => (r?.left ? { ...r, left: r.left.map(({ who, title, reason }) => ({ who, title, reason })) } : r);
+
 export const TEAM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -88,7 +91,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   const store = createStore(dir), cast = loadCast(TEAM), versions = new Map();
   const firstName = sample ? meta.firstName ?? null : await realFirstName();
   const people = cast.people.map(({ id, name, role, makes }) => ({ id, name, role, makes }));
-  let engines = [], asks = readJson(path.join(dir, 'asks.json'), []), read = readJson(path.join(dir, 'read.json'), null), scanning = null, madePort = 0;
+  let engines = [], asks = readJson(path.join(dir, 'asks.json'), []), read = stripReasons(readJson(path.join(dir, 'read.json'), null)), scanning = null, madePort = 0;
   const talks = new Map(); // who -> the last lines of the conversation with them, this session only
   weigh(asks);
   const today = (t = Date.now()) => new Date(t).toLocaleDateString('en-CA');
@@ -96,7 +99,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   const skipped = () => store.data.skip.join();
   const fresh = (r) => r && r.days === days && (r.skip ?? '') === skipped() && Array.isArray(r.missions) && (sample || today(r.at) === today());
   const board = (r) => (r?.missions ?? []).filter((m) => !store.isKilled(m));
-  const publicRead = (r) => r && { ...r, missions: board(r).map(publicMission) };
+  const publicRead = (r) => r && { ...r, missions: board(r).map(publicMission), left: (r.left ?? []).map(({ who, title, reason }) => ({ who, title, reason })) };
   const saveRead = () => writeJson(path.join(dir, 'read.json'), read);
   const mission = (id) => { const m = board(read).find((x) => x.id === id); if (!m) throw fail(404, 'That mission is not on the board.'); return m; };
 
@@ -107,7 +110,12 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   }
   const engineNow = () => { const id = chooseEngine(engines, store.data.engine); if (!id) throw new EngineError('missing', 'There is no Claude Code, Codex or Gemini on this computer.', 'claude'); return id; };
 
-  const works = createWorkshop({ dir, cast, store, engineNow, engineFor: (kind) => engineFor(kind, engines, engineNow()), canWatch: () => engines.some((e) => e.id === 'gemini' && e.installed), context: () => ({ asks, now: now(), read, firstName }), madeUrl: (id, v, file) => `http://127.0.0.1:${madePort}/m/${id}/${sign(id)}/v${v}/${file}` });
+  // Each kind to the agent best at it, unless the player keeps everything on their own agent (store.data.route === false).
+  // An agent that turned out signed out or out of its limit is left out until the game starts again.
+  const down = new Set(), routing = () => store.data.route !== false;
+  const others = () => engines.filter((e) => !down.has(e.id));
+  const pick = (kind) => (routing() ? engineFor(kind, others(), engineNow()) : engineNow());
+  const works = createWorkshop({ dir, cast, store, engineNow, engineFor: pick, onDown: (id) => down.add(id), canWatch: () => routing() && others().some((e) => e.id === 'gemini' && e.installed), context: () => ({ asks, now: now(), read, firstName }), madeUrl: (id, v, file) => `http://127.0.0.1:${madePort}/m/${id}/${sign(id)}/v${v}/${file}` });
 
   // One scan at a time; everyone who opens /api/scan hears it from the start.
   function startScan() {
@@ -139,9 +147,9 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
         result.engine = engineNow();
         emit('reading', { engine: result.engine });
         const t0 = Date.now();
-        const out = await readMissions({ engine: result.engine, reviewer: reviewerFor(engines, result.engine), cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
+        const out = await readMissions({ engine: result.engine, reviewer: routing() ? reviewerFor(others(), result.engine) : result.engine, engineFor: pick, onDown: (id) => down.add(id), cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
         result.domain = out.domain; result.left = out.left; counts.readMs = Date.now() - t0; counts.dropped = out.dropped;
-        if (!out.missions.length) throw new EngineError('failed', 'The answer had nothing in it that could be checked.', result.engine);
+        if (!out.missions.length) throw out.agentError ?? new EngineError('failed', 'The answer had nothing in it that could be checked.', result.engine);
         publish(); saveRead();
         emit('done', publicRead(read));
       } catch (e) {
@@ -175,7 +183,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     if (m.workId) throw fail(409, 'That one is already started.');
     if (!engines.length) await look();
     const engine = engineNow();
-    m.lands = landsFor(m, { engine, workRoot });
+    m.lands = landsFor(m, { engine: pick(m.deliverable.kind), workRoot }); // where the agent that will do it puts it
     const w = works.create(m, { planner: (signal) => makePlan({ engine, cwd: scratch, cast, store, asks, mission: m, made: works.teamSoFar(), now: now(), firstName, signal }) });
     m.workId = w.id; saveRead(); store.addStarted(m);
     store.remember(m.who, 'started', `They pressed Go on "${m.title}".`, 5);
@@ -201,7 +209,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     const engine = engineNow(), out = sse(req, res), ctl = new AbortController(), history = talks.get(p.id) ?? [];
     res.on('close', () => ctl.abort());
     try {
-      const r = await talkTo({ engine, cwd: scratch, cast, store, asks, board: board(read), made: works.teamSoFar(), projects: read.projects ?? [], who: p.id, text, history, now: now(), firstName, workRoot, signal: ctl.signal, onDelta: (t) => out.event('delta', { text: t }) });
+      const r = await talkTo({ engine, engineFor: pick, cwd: scratch, cast, store, asks, board: board(read), made: works.teamSoFar(), projects: read.projects ?? [], who: p.id, text, history, now: now(), firstName, workRoot, signal: ctl.signal, onDelta: (t) => out.event('delta', { text: t }) });
       talks.set(p.id, [...history, { who: 'player', text }, { who: p.id, text: r.said }].slice(-6));
       store.remember(p.id, 'talk', `They said to ${p.name}: ${text}`, 5);
       if (r.mission) { read.missions.push(r.mission); saveRead(); out.event('mission', publicMission(r.mission)); }
@@ -213,7 +221,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     if (!engines.length) await look();
     const engine = ['claude', 'codex', 'gemini'].includes(b.engine) ? b.engine : engineNow();
     // Said again only when something happened since.
-    const sig = JSON.stringify([works.list().map((w) => [w.id, w.version, w.state]), store.data.killed.length, Object.values(store.data.rules).flat().length]);
+    const sig = JSON.stringify([today(), works.list().map((w) => [w.id, w.version, w.state]), store.data.killed.length, Object.values(store.data.rules).flat().length]);
     if (store.data.ending?.sig !== sig) store.data.ending = { sig, lines: await learned({ engine, cwd: scratch, cast, store, works: works.list(), missions: read?.missions ?? [], now: now(), firstName }) };
     store.save();
     const kit = { home, engine, cast, store, sample };
@@ -230,8 +238,9 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     const b = post ? await readBody(req) : null;
     const key = `${req.method} ${a}${act ? `/${act}` : ''}`;
     switch (key) {
-      case 'GET hello': await look(); return send(res, 200, { engines, engine: chooseEngine(engines, store.data.engine), sample, hasRead: !!(fresh(read) && read.missions.length), from: startedFrom(), user: { firstName }, people });
+      case 'GET hello': await look(); return send(res, 200, { engines, engine: chooseEngine(engines, store.data.engine), route: routing(), sample, hasRead: !!(fresh(read) && read.missions.length), from: startedFrom(), user: { firstName }, people });
       case 'POST engine': { if (!engines.length) await look(); if (!engines.some((e) => e.id === b.id && e.installed)) throw fail(400, 'That one is not on this computer.'); store.data.engine = b.id; store.save(); warmUp(b.id); return send(res, 200, { engine: b.id }); }
+      case 'POST route': { if (typeof b?.on !== 'boolean') throw fail(400, 'on is true or false.'); store.data.route = b.on; store.save(); return send(res, 200, { route: routing() }); } // off: the player's own agent does everything
       case 'POST reads': { // which AI's chats may be read
         if (!['claude', 'codex', 'gemini'].includes(b.id)) throw fail(400, 'Which one?');
         store.data.skip = [...store.data.skip.filter((x) => x !== b.id), ...(b.on === false ? [b.id] : [])].sort(); store.save(); await look();

@@ -31,7 +31,13 @@ export function plain({ title, onClose, body, actions, cls = '' }) {
 // One mission on the board. What it shows and what you can press depends on how far it has got.
 // full: three are working already, so this one waits for a free desk.
 /** At most n words: the whole line is one tap away, in the logbook. */
-const words = (s, n) => { const w = String(s).split(/\s+/); return w.length > n ? `${w.slice(0, n).join(' ')}…` : s; };
+const words = (s, n) => {
+  const w = String(s).split(/\s+/);
+  if (w.length <= n) return s;
+  // End where their sentence or clause ends, when that keeps most of it; else at n words.
+  const at = w.slice(0, n).findLastIndex((x, i) => i >= n / 2 && /[.,;:?!)]$/.test(x));
+  return `${w.slice(0, at >= 0 ? at + 1 : n).join(' ').replace(/[,;:]$/, '')}…`;
+};
 
 // A page, a game or a code change with a page to open is a prototype to try; the rest is work to see.
 const tryable = (w) => !!w && (['page', 'world', 'game'].includes(w.kind) || (w.kind === 'code' && !!w.url));
@@ -48,8 +54,8 @@ export function card(m, on, { full = false } = {}) {
     h('header', {}, portrait(m.who, m.state === 'ready' ? 'proud' : m.state === 'working' ? 'working' : ''), h('b', { class: 'card-who' }, p.name)),
     h('h3', { class: 'card-title' }, m.title),
     q.text && h('figure', { class: 'card-quote' }, h('blockquote', {}, q.session && on.quote
-      ? h('a', { href: '#', class: 'quote-link', title: t('card.quote'), onclick: (e) => { e.preventDefault(); on.quote(m); } }, `“${words(q.text, 10)}”`)
-      : h('span', {}, `“${words(q.text, 10)}”`)),
+      ? h('a', { href: '#', class: 'quote-link', title: t('card.quote'), onclick: (e) => { e.preventDefault(); on.quote(m); } }, `“${words(q.text, 16)}”`)
+      : h('span', {}, `“${words(q.text, 16)}”`)),
       ),
     h('footer', { class: 'card-actions' }, state()));
 }

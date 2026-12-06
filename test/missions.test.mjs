@@ -197,9 +197,9 @@ test('a card started while a new reading runs is on the board that reading puts 
   await ready(workId);
 });
 
-test('the ending: one line each, and the skills; never their instructions file from the sample', async () => {
+test('the ending: a line from each teammate who worked, the rest quiet, and the skills; never their instructions file from the sample', async () => {
   const e = await (await fetch(url('/api/ending'))).json();
-  assert.equal(e.lines.length, 6); assert.ok(e.lines.every((l) => l.text));
+  assert.equal(e.lines.length, 6); assert.ok(e.lines.some((l) => l.text), 'who worked speaks'); assert.ok(e.lines.some((l) => !l.text), 'who did nothing stays quiet');
   const w = await post('/api/ending');
   assert.equal(w.paths.length, 6); assert.ok(w.paths.every((p) => p.startsWith(h.home) && p.endsWith('SKILL.md')));
   assert.ok(!fs.existsSync(path.join(h.home, '.claude/CLAUDE.md')));

@@ -35,7 +35,7 @@ Code, in a git project, commits to a new branch `team/<name>`, which the game ne
 | --- | --- |
 | Reads | `~/.claude/projects`, `~/.codex/sessions`, and `~/.gemini` for ticked agents. Only what you typed counts; pasted text is kept apart and never quoted as yours. |
 | Strips first | Keys, tokens, passwords, emails, and phone numbers are removed before anything is stored or sent. |
-| Sends | Selected lines, project file names, and the AI's turns around a quote go only to the agent you picked, through its own CLI and your own account. Nowhere else. The Logbook uploads and caches nothing. Docs, tables and changes are shown redacted too. |
+| Sends | Selected lines, project file names, and the AI's turns around a quote go only to the coding agents on your computer, through their own CLIs and your own accounts (each kind of work to the one best at it; a box on the first screen keeps it all on the one you picked). Nowhere else. The Logbook uploads and caches nothing. Docs, tables and changes are shown redacted too. |
 | While working | Claude reads and writes only its work folder or worktree and reads one project folder (no shell, no web). Codex gets a shell limited to the work folder (no network, no keys). Gemini touches no files and returns the finished file as text. |
 | Made pages | Run in a sealed frame on a second local port with no network. A page that writes a frame, link or WebRTC goes back to its maker. Known gap: Chrome looks up the name of an address a page tries to move to before refusing the move. |
 | Your plan | Uses your own plan: one reading, one quick check per mission, one quick call per plan, and one job per mission. |

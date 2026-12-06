@@ -4,10 +4,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { run } from './engines.mjs';
+import { run, cannotWork } from './engines.mjs';
 import { retrieve } from './memory.mjs';
 import { fill, askLineWithId, dayOf, dayTime, weekday } from './prompts.mjs';
-import { findQuote, jsonStream, speech, squash, trimTo, words, stem } from './text.mjs';
+import { findQuote, jsonStream, speech, squash, trimTo, words, stem, redact } from './text.mjs';
 import { chatsOf, distinct, sittings, spoken } from './asks.mjs';
 import { aiTurns } from './logs.mjs';
 import { fileNames } from './folder.mjs';
@@ -52,8 +52,9 @@ export function placeOf({ kind, project: p }, engine) {
   return p?.path ? 'folder' : 'local';
 }
 /** Where a mission ends up. Decided here, never by the model. */
-export function landsFor(m, { engine, workRoot }) {
-  const { project: p, deliverable: d } = m, local = (file) => tilde(path.join(workRoot, workIdOf(m), file));
+export function landsFor(m, { engine, engineFor, workRoot }) {
+  const { project: p, deliverable: d } = m; engine = engineFor?.(d.kind) ?? engine;
+  const local = (file) => tilde(path.join(workRoot, workIdOf(m), file));
   return {
     patch: () => local(`${m.slug}.patch`),
     repo: () => `branch team/${m.slug} in ${tilde(p.path)}`,
@@ -115,7 +116,7 @@ export async function checkMission(raw, ctx) {
   // Who does it: the one the model chose if they make this and are free, else whoever makes it and cares most about it.
   const topic = new Set(words(`${title} ${why} ${brief}`).map(stem));
   const fit = (p) => p.focus.flatMap((f) => words(f)).map(stem).filter((w) => topic.has(w)).length;
-  const free = (p) => p.makes.includes(kind) && (load.get(p.id) ?? 0) < 2;
+  const free = (p) => p.makes.includes(kind); // who is full is decided when the card stands (readMissions), where a held card can give up its slot
   const chosen = cast.person(raw.who), who = free(chosen) ? chosen : cast.people.filter(free).sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0) || fit(b) - fit(a))[0];
   if (!who) return no('nobody free');
 
@@ -127,7 +128,7 @@ export async function checkMission(raw, ctx) {
     deliverable: { kind, file }, project, brief,
     evidence: list.map((a) => ({ quote: a === ask ? quote : trimTo(a.text, 160), when: a.t, sessionId: a.sessionId })),
   }, ctx);
-  used.add(quote).add(ask.id); load.set(who.id, (load.get(who.id) ?? 0) + 1);
+  used.add(quote).add(ask.id); // the teammate's load is counted when the card stands (readMissions), not when it is proposed
   return { mission: m };
 }
 
@@ -154,15 +155,24 @@ export async function recordsOf(m, { asks, narrow = false }) {
 }
 
 /** Before it goes on the board: is it still to do, and does the record carry every word of the reason? Corrects, or drops it. */
-export async function factCheck(m, { engine, cwd, cast, asks, days, now = null, signal }) {
+export async function factCheck(m, { engine, fallback = engine, onDown = () => {}, cwd, cast, asks, days, now = null, signal }) {
   const rec = await recordsOf(m, { asks });
   if (rec.echo) return null; // the AI's own sentence, pasted back
   if (rec.tooLong) return { tooLong: true }; // part of a chat is no check: a later line that takes it back could be in the part not read
   const { system, prompt } = fill(cast.prompt('check'), { days, today: now ? dayOf(now) : 'not known', records: rec.text, mission: JSON.stringify({ title: m.said.title, why: m.said.why, quote: m.quote.text, kind: m.deliverable.kind, brief: m.brief }) });
   let r = null;
-  try { await run({ id: engine, job: 'talk', system, prompt, cwd, onText: jsonStream((o) => { r ??= o; }), signal, timeoutMs: 45000 }); } catch (e) { if (signal?.aborted) throw e; }
+  // Each attempt keeps its own answer, and only an attempt that finished gives the verdict.
+  const ask = async (id) => { let got = null; await run({ id, job: 'talk', system, prompt, cwd, onText: jsonStream((o) => { got ??= o; }), signal, timeoutMs: 45000 }); return got; };
+  try { r = await ask(engine); } catch (e) {
+    if (signal?.aborted) throw e;
+    if (!cannotWork(e)) return null;
+    // The reviewer cannot work now (signed out, out of its limit): the player's own agent checks instead.
+    if (fallback === engine) return { err: e };
+    onDown(engine);
+    try { r = await ask(fallback); } catch (e2) { if (signal?.aborted) throw e2; return { err: e2 }; } // the reading says why the board is empty
+  }
   if (!r) return null; // unchecked is not on the board: whether it is still to do is the one thing code cannot see
-  if (r.ok === false) return null;
+  if (r.ok === false) return { no: redact(speech(String(r.reason ?? ''), 120)) };
   const put = (k) => (typeof r[k] === 'string' && r[k].trim() ? speech(r[k], 200) : m.said[k]);
   return { ...m, said: { title: put('title'), why: put('why') }, brief: typeof r.brief === 'string' && r.brief.length > 80 ? squash(r.brief).slice(0, 2400) : m.brief };
 }
@@ -192,40 +202,65 @@ async function memoriesFor(asks, { cast, now }) {
  * -> { missions, domain, dropped: {reason: n}, left: [{who, title, reason}] }. onMission(m) is called for each that passes, in order.
  * workRoot: where jobs without a folder keep their files (for `lands`).
  */
-export async function readMissions({ engine, reviewer = engine, cwd, cast, store, asks, now, days, projects, firstName, workRoot, signal, onBoard = [], onMission = () => {} }) {
+export async function readMissions({ engine, reviewer = engine, engineFor = null, onDown = () => {}, cwd, cast, store, asks, now, days, projects, firstName, workRoot, signal, onBoard = [], onMission = () => {} }) {
   const byId = new Map(asks.map((a) => [a.id, a])), memories = await memoriesFor(asks, { cast, now });
   if (signal?.aborted) throw Object.assign(new Error('Stopped.'), { code: 'stopped' });
   const shown = await projectsOnDisk(projects);
-  const { system, prompt } = fill(cast.prompt('read'), {
+  // The second reading, when the check leaves the board short, is told what the first found already done or on the board.
+  const ask = (also = []) => fill(cast.prompt('read'), {
     firstName: firstName ?? 'the player', days, today: dayOf(now),
     people: cast.people.map((p) => `${p.id} · ${p.name} · ${p.role} · makes ${p.makes.join(', ')} · cares about: ${p.focus.slice(0, 14).join(', ')}`).join('\n'),
     projects: projectLines(shown),
     killed: store.data.killed.map((k) => `${k.title} ("${k.quote}")`).join('\n') || 'none',
-    done: store.data.started.map((k) => `${k.title} ("${k.quote}")`).join('\n') || 'none',
+    done: [...store.data.started.map((k) => `${k.title} ("${k.quote}")`), ...also].join('\n') || 'none',
     memories,
   });
 
-  const out = { missions: [], domain: '', dropped: {}, left: [] }, ctx = { asks, byId, cast, projects: shown, store, used: new Set(onBoard.map((m) => m.quote.text)), load: new Map(), engine, workRoot };
+  const out = { missions: [], domain: '', dropped: {}, left: [] }, ctx = { asks, byId, cast, projects: shown, store, used: new Set(onBoard.map((m) => m.quote.text)), load: new Map(), engine, engineFor, workRoot };
+  const reasons = new Map(); // why the check said no: only for the second reading, never sent or saved
+  // The same piece of work: in the same project, and asked for in the same exchange or named almost the same. Cards carried over count too.
+  const like = (a, b) => { const t = new Set(words(a).map(stem)), o = new Set(words(b).map(stem)); return [...t].filter((x) => o.has(x)).length / Math.max(1, Math.max(t.size, o.size)); };
+  // One chat can hold many pieces of work, so the same chat alone is not enough: the quotes must be within a few messages.
+  // Named almost the same, in the same project. Work that is the same in other words is the reading's to avoid.
+  const sameWork = (m, x) => (m.project?.name ?? null) === (x.project?.name ?? null) && like(m.title, x.title) >= 0.8;
+  const taken = (m) => [...onBoard, ...out.missions, ...(spare ? [spare] : [])].some((x) => sameWork(m, x));
+  let offered = 0; const PER_READ = 9;
   let said = Promise.resolve(); // checked side by side, put on the board in order
-  const drop = (reason, raw) => { out.dropped[reason] = (out.dropped[reason] ?? 0) + 1; if (raw?.title && reason !== 'more than five') out.left.push({ who: raw.who, title: speech(raw.title, 120), reason }); };
+  const drop = (reason, raw, why) => { out.dropped[reason] = (out.dropped[reason] ?? 0) + 1; if (raw?.title && reason !== 'more than five') { const title = redact(speech(raw.title, 120)); out.left.push({ who: raw.who, title, reason }); if (why) reasons.set(title, why); } };
   const take = (raw) => {
     if (raw.kind === 'domain' || (raw.domain && !raw.who)) { out.domain = speech(raw.domain, 60); return; }
     if (!raw.who) return;
-    const checked = checkMission(raw, ctx).then(async ({ mission, reason }) => { if (!mission) return { m: null, reason }; const m = await factCheck(mission, { engine: reviewer, cwd, cast, asks, days, now, signal }); if (m?.tooLong) return { m: null, reason: 'chat too long to check' }; return { m: m && settle(m, ctx), reason: 'check' }; });
+    if (++offered > PER_READ) return drop('more than nine', raw); // bounds the checks one reading can start
+    const checked = checkMission(raw, ctx).then(async ({ mission, reason }) => { if (!mission) return { m: null, reason }; const m = await factCheck(mission, { engine: reviewer, fallback: engine, onDown, cwd, cast, asks, days, now, signal });
+      if (m?.err) { out.agentError = m.err; return { m: null, reason: 'agent could not check' }; }
+      if (m?.tooLong) return { m: null, reason: 'chat too long to check' }; if (m?.no !== undefined) return { m: null, reason: 'check', why: m.no }; return { m: m && settle(m, ctx), reason: 'check' }; });
     checked.catch(() => {});
     said = said.then(async () => {
-      const { m, reason } = await checked.catch((e) => ({ m: null, reason: e.message })); if (!m) return drop(reason, raw);
+      const { m, reason, why } = await checked.catch((e) => ({ m: null, reason: e.message })); if (!m) return drop(reason, raw, why);
       if (out.missions.length >= MOST) return drop('more than five', raw);
+      if (taken(m)) return drop('same work', raw);
+      // Each teammate does at most two: if this one is full, another who makes this kind takes it.
+      const freed = BIG.has(m.deliverable.kind) && spare ? spare.who : null; // a film, world or game replaces the held card and takes its slot
+      const full = (id) => (ctx.load.get(id) ?? 0) - (id === freed ? 1 : 0) >= 2;
+      if (full(m.who)) { const other = cast.people.find((p) => p.makes.includes(m.deliverable.kind) && !full(p.id)); if (!other) return drop('nobody free', raw); m.who = other.id; }
+      const count = (x, n) => ctx.load.set(x.who, (ctx.load.get(x.who) ?? 0) + n);
       // The last place on the board waits for a film, a world or a game, if four cards of words, rows, pages and code came first.
       const big = BIG.has(m.deliverable.kind), last = out.missions.length === MOST - 1 && !out.missions.some((x) => BIG.has(x.deliverable.kind));
-      if (last && !big) { if (spare) drop('more than five', raw); else spare = m; return; }
-      if (big && spare) { drop('more than five', spare); spare = null; }
-      out.missions.push(m); onMission(m);
+      if (last && !big) { if (spare) drop('more than five', raw); else { spare = m; count(m, 1); } return; }
+      if (big && spare) { drop('more than five', spare); count(spare, -1); spare = null; }
+      count(m, 1); out.missions.push(m); onMission(m);
     });
   };
   let spare = null;
+  let { system, prompt } = ask();
   await run({ id: engine, job: 'read', system, prompt, cwd, onText: jsonStream(take), signal, timeoutMs: 240000 });
   await said;
+  if (out.missions.length + (spare ? 1 : 0) < MOST && !signal?.aborted) { // short board: one more reading, told what is taken or done
+    ({ system, prompt } = ask([...out.missions.map((m) => `${m.title} (on the board now)`), ...out.left.map((l) => `${l.title} (${reasons.get(l.title) || 'done or not wanted'})`)]));
+    out.rounds = 2; offered = 0;
+    await run({ id: engine, job: 'read', system, prompt, cwd, onText: jsonStream(take), signal, timeoutMs: 240000 }).catch((e) => { if (signal?.aborted) throw e; });
+    await said;
+  }
   if (spare) { out.missions.push(spare); onMission(spare); }
   return out;
 }

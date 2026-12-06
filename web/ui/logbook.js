@@ -44,11 +44,12 @@ export function logbook(api, { at, sample = false, onClose } = {}) {
         h('div', {}, h('h3', {}, s.title || ''), h('p', { class: 'small' }, [s.label || s.engine, s.project, day(s.start)].filter(Boolean).join(' · ')))),
       h('ol', { class: 'turns' }, (r.turns || []).map((x) => h('li', { class: 'turn', id: `turn-${x.n}`, 'data-n': x.n, 'aria-current': x.n === turn ? 'true' : null },
         h('p', { class: 'turn-you' }, h('span', { class: 'turn-n tnum' }, x.n), x.you),
+        x.n === at?.turn && at?.why && id === at.session && h('p', { class: 'turn-why' }, h('b', {}, at.title), ' ', at.why),
         x.pasted && h('details', { class: 'pasted' }, h('summary', {}, t('log.pasted')), h('pre', {}, x.pasted)),
         x.tools?.length > 0 && h('details', { class: 'tools' }, h('summary', {}, t('log.tools', { n: num(x.tools.length) })), h('ul', {}, x.tools.map((k) => h('li', {}, h('b', {}, k.name), ' ', k.detail || '')))),
         x.ai && h('div', { class: 'turn-ai' }, markdown(x.ai))))));
     const hit = turn && read.querySelector(`#turn-${turn}`);
-    (hit || read).scrollIntoView?.({ block: 'center' });
+    (hit || read).scrollIntoView?.({ block: hit ? 'start' : 'center' }); // a long answer under it would push their line off the top
     if (look) read.focus({ preventScroll: true });
   }
 

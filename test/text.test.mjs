@@ -78,3 +78,10 @@ test('work goes to the agent the model-selection skill names, when it is on this
   assert.deepEqual(['doc', 'code'].map((k) => engineFor(k, only, 'claude')), ['claude', 'claude'], 'otherwise the player\'s own');
   assert.equal(reviewerFor(all, 'claude'), 'codex'); assert.equal(reviewerFor(all, 'codex'), 'codex'); assert.equal(reviewerFor(only, 'claude'), 'claude');
 });
+
+test('every browser file parses as a module', async () => {
+  const { execFileSync } = await import('node:child_process'), fs = await import('node:fs'), path = await import('node:path');
+  const web = path.resolve(import.meta.dirname, '../web'), files = fs.readdirSync(web, { recursive: true }).filter((f) => f.endsWith('.js'));
+  assert.ok(files.length > 10);
+  for (const f of files) execFileSync(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(path.join(web, f)), stdio: ['pipe', 'ignore', 'pipe'] });
+});

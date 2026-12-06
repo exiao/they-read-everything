@@ -76,6 +76,7 @@ export function createLiveApi(token) {
     recorded: false,
     hello: () => json('/api/hello'),
     setEngine: (engine) => json('/api/engine', { id: engine }),
+    setRoute: (on) => json('/api/route', { on }),
     scan: (opts, on) => stream('/api/scan' + (opts?.fresh ? '?fresh=1' : ''), null, ['done', 'error'], on),
     go: (mission) => json(`/api/mission/${id(mission)}/go`, {}),
     stop: (mission) => json(`/api/mission/${id(mission)}/stop`, {}),

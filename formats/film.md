@@ -30,7 +30,7 @@ window.renderFrame = function (i) {} // draws frame i completely, from nothing
 
 - Distance changes at every cut: wide for the place, middle for the person, close for the hand or the face. Draw the same set with a camera (`ctx.save(); translate; scale`) so that close and wide are the same room.
 - **Things are drawn, not boxed.** People are simple and solid, and built from big shapes: a head, a body with weight, two arms that bend at an elbow, a face of two eyes, brows and a mouth that change. Give them one memorable thing (a yellow apron, a huge bun). Same proportions in every shot. Hands hold the things they hold.
-- A palette of five or six colours, chosen like a poster, with light from one side. A dark shape in front for depth. Lines of one weight or none at all.
+- A palette of five or six colours, chosen like a poster, with light from one side: soft gradients for sky and walls, a cast shadow under every person and object, a little texture (grain, paper, brick) so no surface is a flat fill. A dark shape in front for depth. Lines of one weight or none at all.
 - Motion: anticipate, act, settle. A slow push-in of 3 to 6 percent on held shots so that nothing is frozen. Cut on the action. At most one thing in a shot asks to be looked at.
 - Captions: 5 at most, 8 words at most, 44px or larger on the 1280 canvas, always in the same calm strip at the bottom, plain type with strong contrast, up for at least 2 seconds. Try it without: if the picture says it, cut the words.
 - First two seconds: something is already happening. No title card.
@@ -38,7 +38,7 @@ window.renderFrame = function (i) {} // draws frame i completely, from nothing
 
 ## Limits
 
-Facts come only from the job and the files. Quotes on screen are exact. Sandboxed frame: no storage, popups or links. 300 to 450 lines: every line is time that they spend waiting. Write small helpers first (`ease`, `lerp`, `clamp`, `seg(t, a, b)`, `roundRect`, `person(x, y, scale, pose)`), then the sets, then the shots.
+Facts come only from the job and the files. Quotes on screen are exact. Sandboxed frame: no storage, popups or links. 350 to 550 lines: every line is time that they spend waiting. Write small helpers first (`ease`, `lerp`, `clamp`, `seg(t, a, b)`, `roundRect`, `person(x, y, scale, pose)`), then the sets, then the shots.
 
 ## What bad looks like
 

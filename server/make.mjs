@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { run, canReadFolders, watchFilm } from './engines.mjs';
+import { run, canReadFolders, watchFilm, cannotWork } from './engines.mjs';
 import { retrieve, readJson, writeJson } from './memory.mjs';
 import { fill, askLine, dayOf } from './prompts.mjs';
 import { folderTexts, packFolder } from './folder.mjs';
@@ -20,7 +20,7 @@ import { tilde, placeOf } from './read.mjs';
 import { addBranch, addAttempt, advance, commitAll, diffOf, removeWorktree, changesIn, inUse, git } from './git.mjs';
 import { checkPage, renderFilm, hasChrome } from './chrome.mjs';
 
-const LIMIT_MS = 10 * 60000, AT_ONCE = 3;
+const LIMIT_MS = 10 * 60000, AT_ONCE = 3, WATCH_MS = 180000;
 const LABEL = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 const PUBLIC = ['id', 'missionId', 'who', 'kind', 'title', 'state', 'version', 'madeAt', 'seconds', 'engine', 'rulesUsed', 'summary', 'error', 'startedAt', 'lands', 'landed', 'file', 'left', 'plan', 'suggest'];
 const HTML = new Set(['page', 'world', 'film', 'game']), THREE_D = new Set(['world', 'game']);
@@ -120,7 +120,7 @@ export function tryPage(dir, changed) {
   return null;
 }
 
-export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, engineFor = () => engineNow(), canWatch = () => false }) {
+export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, engineFor = () => engineNow(), onDown = () => {}, canWatch = () => false }) {
   const root = path.join(dir, 'work'), works = new Map(), queue = [];
   let running = 0;
   for (const id of fs.existsSync(root) ? fs.readdirSync(root) : []) {
@@ -187,6 +187,8 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
           if (t.commit) { t.ref = `refs/team-recover/${w.id}-${path.basename(t.workTree).slice(5)}`; await git(w.project.path, ['update-ref', t.ref, t.commit]).catch(() => { t.ref = null; }); }
           w.left = w.trees.flatMap((x) => [tilde(x.workTree), ...(x.ref ? [x.ref] : [])]); save(w);
         }
+        // The agent this kind went to cannot work now (signed out, missing, out of its limit): the player's own agent takes it, once.
+        if (e.maker && cannotWork(e) && e.engine === w.engine && !w.ctl.signal.aborted && !w.handedOn && w.engine !== engineNow()) { onDown(w.engine); enqueue(w, w.correction, true); return; }
         const where = t ? ` What it had done is left as it was, in ${tilde(t.workTree)}${t.ref ? `, and its commit is kept at ${t.ref}` : ''}.` : '';
         status(w, 'failed', { error: `${code === 'timeout' ? 'It took longer than ten minutes.' : code === 'stopped' ? 'Stopped.' : e.message}${where}`, code, engine: e.engine, run: e.run });
         fallBack(w);
@@ -194,8 +196,9 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
       w.job.finally(() => { running--; pump(); });
     }
   }
-  function enqueue(w, correction = null) {
-    w.ctl = new AbortController(); w.timedOut = false; w.log = []; w.correction = correction; w.engine = engineFor(w.kind); w.startedAt = new Date().toISOString();
+  // handed: this attempt is the one the player's own agent took over (each attempt may be handed on once).
+  function enqueue(w, correction = null, handed = false) {
+    w.handedOn = handed; w.ctl = new AbortController(); w.timedOut = false; w.log = []; w.correction = correction; w.engine = engineFor(w.kind); w.startedAt = new Date().toISOString();
     status(w, 'queued'); queue.push(w); pump();
   }
 
@@ -203,10 +206,12 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
   async function desk(w) {
     const p = w.project;
     w.mode = placeOf(w, canReadFolders(w.engine) ? w.engine : 'gemini');
+    if (w.mode === 'patch') { w.lands = tilde(path.join(vdir(w), shown(w))); save(w); } // the agent doing it now decides: a patch, not a branch
     fs.mkdirSync(vdir(w), { recursive: true, mode: 0o700 });
     if (THREE_D.has(w.kind)) fs.copyFileSync(THREE, path.join(vdir(w), LIB)); // served beside the page, never committed
     if (w.mode !== 'repo') return vdir(w);
-    if (!w.repo) { w.repo = { ...(await addBranch(p.path, w.slug)), commits: [] }; w.lands = `branch ${w.repo.branch} in ${tilde(p.path)}`; save(w); }
+    if (!w.repo) w.repo = { ...(await addBranch(p.path, w.slug)), commits: [] };
+    w.lands = `branch ${w.repo.branch} in ${tilde(p.path)}`; save(w); // this attempt commits to the branch
     // A fresh worktree for this attempt, at the branch's tip: nothing anybody has is in it.
     w.tree = await addAttempt(p.path, path.join(jobDir(w), `tree-${w.version}-${Date.now().toString(36)}`), w.repo.branch); save(w);
     return w.tree.workTree;
@@ -215,7 +220,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
   async function make(w) {
     w.startedAt = new Date().toISOString();
     const started = Date.now(), p = cast.person(w.who), f = cast.format(w.kind);
-    const timer = setTimeout(() => { w.timedOut = true; w.ctl.abort(); }, LIMIT_MS);
+    w.began = Date.now(); const timer = setTimeout(() => { w.timedOut = true; w.ctl.abort(); }, LIMIT_MS);
     try {
       status(w, 'working');
       // Go: the plan first, in one sentence, said as the first line of the work. Then the work, at once.
@@ -271,7 +276,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
           onTool: (t) => { if (t.file && !String(t.file).includes('/.')) { if (t.name === 'Read') say(`Reading ${path.basename(t.file)}`); else touched = path.basename(t.file); } },
           onBytes: (json) => peek(json, name),
           onThink: (n) => { thought += n; if (Date.now() - lastSay > 14000 && thought > 200) { lastSay = Date.now(); emit(w, 'think', { n: ++thoughts }); } },
-        });
+        }).catch((e) => { throw Object.assign(e, { maker: true }); }); // only the maker's own failure can hand the job on
         if (!files) { const got = fileFromAnswer(r.text, name); if (got) putMade(cwd, name, got); }
         return doneLine(r.text);
       };
@@ -344,7 +349,10 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
         w.film = await renderFilm(madeUrl(w.id, w.version, name), path.join(vdir(w), 'film.mp4'), { signal: w.ctl.signal, onFrame: (n, total) => { if (Date.now() - last > 1500) { last = Date.now(); say(`Drawing picture ${n} of ${total}`, true); } } }).catch((e) => { if (w.ctl.signal.aborted) throw e; return false; });
       }
       // Gemini watches the film and its notes become the suggested comments (video understanding goes to Gemini).
-      if (w.film && canWatch()) { say('Gemini is watching the film'); const notes = await watchFilm(path.join(vdir(w), 'film.mp4'), { signal: w.ctl.signal }); if (notes?.length) { w.suggest = suggestions(notes); w.watched = 'gemini'; } }
+      if (w.film && canWatch()) { // in the time the job has left, so a finished film is never failed by its review
+        const left = LIMIT_MS - (Date.now() - w.began) - 15000, notes = left > 20000 ? (say('Gemini is watching the film'), await watchFilm(path.join(vdir(w), 'film.mp4'), { signal: w.ctl.signal, timeoutMs: Math.min(WATCH_MS, left) })) : null;
+        const better = notes?.length ? suggestions(notes) : []; if (better.length) { w.suggest = better; w.watched = 'gemini'; }
+      }
       if (w.ctl.signal.aborted) throw new Error('Stopped.');
       // Delivered: it lands where they work, on its own. Code is already on its branch.
       if (w.mode === 'folder' && w.project?.path) w.landed = landFile(w);
@@ -407,7 +415,7 @@ export function createWorkshop({ dir, cast, store, context, madeUrl, engineNow, 
         if (w.repo && (await inUse(w.project.path, w.repo.branch))) throw Object.assign(new Error(`Switch away from ${w.repo.branch} first.`), { status: 409 }); // never moved under somebody
         const rule = text ? store.addRule(w.who, text, w.title) : null;
         if (rule) store.remember(w.who, 'rule', `They sent "${w.title}" back and said: ${rule.text}`, 9);
-        if (w.state === 'ready') { w.good = Object.fromEntries(['state', 'version', 'error', 'film', 'shot', 'tryIt', 'summary', 'suggest', 'rulesUsed', 'rulesFrom', 'seconds', 'madeAt', 'engine', 'landed'].map((k) => [k, w[k] ?? null])); w.version++; }
+        if (w.state === 'ready') { w.good = Object.fromEntries(['state', 'version', 'error', 'film', 'shot', 'tryIt', 'summary', 'suggest', 'rulesUsed', 'rulesFrom', 'seconds', 'madeAt', 'engine', 'landed', 'lands', 'mode'].map((k) => [k, w[k] ?? null])); w.version++; }
         Object.assign(w, { film: false, shot: false, tryIt: false, tryErr: false, suggest: [] });
         enqueue(w, rule?.text ?? w.correction ?? null); return w;
       });

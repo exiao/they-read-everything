@@ -73,7 +73,8 @@ test('a mission keeps only what was really typed, with the date, project and cha
 test('missions go to who makes that kind, each person at most twice', async () => {
   const { h, ctx } = month(), c = ctx(), q = ['drag still doesnt work on my phone', 'ok leave it ill ask gus', 'where 31% comes from', 'write my weekly update'];
   const got = [];
-  for (const [i, quote] of q.entries()) got.push((await checkMission(raw({ who: 'investor', quote, quoteFrom: `m${i + 1}`, deliverable: 'page', file: 'x.html', project: null }), c)).mission?.who);
+  // A card that stands counts against its teammate (readMissions does this once the check passes).
+  for (const [i, quote] of q.entries()) { const m = (await checkMission(raw({ who: 'investor', quote, quoteFrom: `m${i + 1}`, deliverable: 'page', file: 'x.html', project: null }), c)).mission; if (m) c.load.set(m.who, (c.load.get(m.who) ?? 0) + 1); got.push(m?.who); }
   assert.ok(got.every((who) => loadCast(TEAM).person(who).makes.includes('page')), 'Omar does not make pages: someone who does gets it');
   assert.ok(Object.values(Object.groupBy(got, (x) => x)).every((l) => l.length <= 2), JSON.stringify(got));
   h.done();
@@ -109,7 +110,8 @@ test('the AI\'s own sentence, pasted back, is never a mission', async () => {
   assert.equal(await factCheck(await m({ quote: 'asks for the card twice and loses the date', quoteFrom: 'm1' }), opts), null);
   const own = await m({ quote: 'ok leave it then', quoteFrom: 'm2' });
   assert.equal((await recordsOf(own, { asks: r.asks })).echo, false, 'their own words are no echo');
-  assert.equal(await factCheck(own, opts), null, 'but a check that does not answer keeps it off the board'); h.done();
+  const off = await factCheck(own, opts);
+  assert.ok(!off?.id && off?.err?.code === 'missing', 'but a check that cannot run keeps it off the board, and says which agent could not'); h.done();
 });
 test('memories say which day is today, and which words were pasted', () => {
   assert.match(askLine({ t: now, project: 'shop', text: 'hello', pasted: 'their mail' }, now), /^Mon 2026-11-30, today · shop · "hello" · pasted with it, written by somebody else: "their mail"$/);
@@ -128,4 +130,28 @@ test('a rule said again is stored redacted, and that stored text is what is hand
   assert.equal(kept, s.rules('designer')[0].text); assert.doesNotMatch(kept, /horse/);
   assert.equal(s.replaceRule('designer', 'not a rule', 'x'), null);
   h.done();
+});
+
+test('at the end only who worked today speaks; an old rule alone keeps a teammate quiet', async () => {
+  const { learned } = await import('../server/ending.mjs');
+  const h = fakeHome(), cast = loadCast(TEAM), store = createStore(h.home), [a, b] = cast.people;
+  store.addRule(a.id, 'Lead with the number', 'old'); store.addRule(b.id, 'Keep it to one screen', 'old');
+  const missions = [{ id: 'k1', who: a.id, title: 'Recount it', deliverable: { kind: 'table' } }];
+  const lines = await learned({ engine: 'nothing', cwd: h.home, cast, store, works: [{ missionId: 'k1', state: 'ready', version: 1, startedAt: new Date().toISOString() }], missions, now: new Date().toISOString() });
+  assert.equal(lines.find((l) => l.who === a.id).text, 'Lead with the number', 'worked today: their rule speaks when the model is silent');
+  assert.equal(lines.find((l) => l.who === b.id).text, '', 'only an old rule: quiet');
+  const yesterday = await learned({ engine: 'nothing', cwd: h.home, cast, store, works: [{ missionId: 'k1', state: 'ready', version: 1, startedAt: new Date(Date.now() - 2 * 864e5).toISOString() }], missions, now: new Date().toISOString() });
+  assert.ok(yesterday.every((l) => !l.text), 'work from an earlier day: quiet');
+  h.done();
+});
+
+test('a reviewer that is signed out hands the check to the player\'s own agent', async () => {
+  const { cannotWork } = await import('../server/engines.mjs');
+  assert.ok(cannotWork({ code: 'signin' }) && cannotWork({ code: 'limit' }) && cannotWork({ code: 'missing' }));
+  assert.ok(!cannotWork({ code: 'failed' }) && !cannotWork({ code: 'stopped' }) && !cannotWork(null));
+});
+
+test('TEAM_AGENT_DIRS hides agents only, never ffmpeg or Chrome', () => {
+  const out = execFileSync(process.execPath, ['-e', "import('./server/engines.mjs').then((m) => console.log(m.which('node') ? 'found' : 'none'))"], { env: { ...process.env, TEAM_AGENT_DIRS: '/nowhere' }, cwd: path.resolve(import.meta.dirname, '..') }).toString().trim();
+  assert.equal(out, 'found');
 });

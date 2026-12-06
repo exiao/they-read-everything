@@ -72,7 +72,7 @@ const says = (text) => (speaking = speech(text));
 async function opening() {
   let hello;
   try { hello = await api.hello(); } catch (e) { return serverGone(opening, e); }
-  Object.assign(S, { engines: hello.engines || [], engine: hello.engine, from: hello.from || null, sample: !!hello.sample || !live, hasRead: !!hello.hasRead });
+  Object.assign(S, { engines: hello.engines || [], engine: hello.engine, from: hello.from || null, sample: !!hello.sample || !live, hasRead: !!hello.hasRead, route: hello.route !== false, routeSaved: hello.route !== false });
   const any = S.engines.some((e) => e.installed);
   if (!S.engines.find((e) => e.id === S.engine)?.installed) S.engine = S.engines.find((e) => e.installed)?.id || S.engine;
   const pick = async (id) => { S.engine = id; draw(); $(`[role=radio][data-id=${id}]`)?.focus(); try { await api.setEngine(id); } catch (e) { toast(e.message); } };
@@ -82,7 +82,14 @@ async function opening() {
     !any && h('p', {}, t('err.noengine')),
     any && h('p', { class: 'in' }, t(api.recorded ? 'open.recorded' : S.from ? 'open.in' : 'open.most', { engine: engineLabel(S.from || S.engine) })),
     S.engines.filter((e) => e.installed).length > 1 && engineChoice({ engines: S.engines, chosen: S.engine, onPick: pick }), // one agent: the line above already names it
-    any ? button(t('open.start'), enter, { kind: 'primary wide', 'data-main': true }) : button(t('err.again'), opening, { kind: 'primary wide', 'data-main': true }),
+    // Several agents: say, before anything is read, that each kind of work may go to another of them, and let them keep it on one.
+    !api.recorded && S.engines.filter((e) => e.installed).length > 1 && h('label', { class: 'route' }, h('input', { type: 'checkbox', checked: S.route, disabled: !!S.starting, onchange: (e) => { const box = e.target, want = box.checked, n = S.routeAsk = (S.routeAsk ?? 0) + 1; S.route = want; S.saving = (S.saving ?? Promise.resolve()).catch(() => {}).then(() => api.setRoute(want)).then((r) => { S.routeSaved = r?.route ?? want; }, (err) => { toast(err.message); throw err; }).finally(() => { if (n === S.routeAsk) { S.route = S.routeSaved; box.checked = S.routeSaved; } }); } }), h('span', {}, t('open.route'))),
+    // Start never reads before the latest routing choice is saved; if saving failed, it waits for them to look again.
+    any ? button(t('open.start'), async (e) => { // the box is locked once Start is pressed, then every save still on its way is waited for
+      if (S.starting) return; S.starting = true; const box = $('.route input'); if (box) box.disabled = true;
+      let p, ok = true; do { p = S.saving; ok = !p || await p.then(() => true, () => false); } while (p !== S.saving);
+      S.starting = false; if (box) box.disabled = false;
+      if (ok && S.route === S.routeSaved) enter(); }, { kind: 'primary wide', 'data-main': true }) : button(t('err.again'), opening, { kind: 'primary wide', 'data-main': true }),
     ));
   draw();
 }
@@ -164,7 +171,7 @@ async function restore() {
 }
 
 // ---------- 3. the board ----------
-const on = { go, stop, see: openViewer, quote: (m) => openLog({ session: m.quote.session, turn: m.quote.turn }), again: (m) => (m.workId ? comment(m, '') : go(m)) };
+const on = { go, stop, see: openViewer, quote: (m) => openLog({ session: m.quote.session, turn: m.quote.turn, title: m.title, why: m.why }), again: (m) => (m.workId ? comment(m, '') : go(m)) };
 function drawBoard() {
   const list = missions();
   world.setBoard(list.map((m) => ({ id: m.id, who: m.who, state: m.state === 'ready' ? (m.seen ? 'seen' : 'ready') : m.state === 'working' ? 'working' : 'new' })));
