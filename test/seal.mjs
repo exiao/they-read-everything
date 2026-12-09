@@ -1,7 +1,9 @@
 // Tries every way out of the seal that we know of, in the game's own frame, in the hidden check, in the file that lands in their folder and in the
 // hosted build (rules in the page, no headers), against a listener on this computer's network address that stands in for
 // the internet, and one on 127.0.0.1 for a page that moves itself to another program on this computer.
-// node test/seal.mjs     Needs Playwright (npm install in app/) and an installed Chrome. About half a minute.
+// node test/seal.mjs     Needs Playwright and an installed Chrome. About half a minute. Playwright is found in TEAM_PLAYWRIGHT
+// (a folder that has node_modules/playwright), app/ in this checkout, NODE_PATH, or the global
+// npm folder. If none has it, the check fails and says so: it never passes without the browser having run.
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
@@ -9,14 +11,32 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { createGame } from '../server/game.mjs';
 import { landedBody } from '../server/make.mjs';
 import { checkPage, chromePath, closeBrowser } from '../server/chrome.mjs';
 import { rules, seal } from '../server/seal.mjs';
 import http from 'node:http';
 
+function findPlaywright() {
+  const here = path.join(import.meta.dirname, '../..');
+  const run = (cmd, args) => { try { return execFileSync(cmd, args, { cwd: here, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; } };
+  const npmRoot = run('npm', ['root', '-g']);
+  const places = [process.env.TEAM_PLAYWRIGHT, path.join(here, 'app'), ...(process.env.NODE_PATH || '').split(path.delimiter).map((d) => d && path.dirname(d)), npmRoot && path.dirname(npmRoot)].filter(Boolean);
+  for (const dir of places) {
+    // Load it only from this place's own node_modules, never from a parent folder that require would also search.
+    try {
+      const req = createRequire(path.join(dir, 'x.js'));
+      const own = fs.realpathSync(path.join(dir, 'node_modules')) + path.sep;
+      if (fs.realpathSync(req.resolve('playwright')).startsWith(own)) return req('playwright');
+    } catch { /* next place */ }
+  }
+  console.error(`FAILED: Playwright not found, so the seal check did not run.\nLooked in: ${places.join(', ')}\nInstall it with  npm install --prefix app  or point TEAM_PLAYWRIGHT at a folder whose node_modules has playwright.`);
+  process.exit(1);
+}
+const { chromium } = findPlaywright();
 const ip = Object.values(os.networkInterfaces()).flat().find((i) => i.family === 'IPv4' && !i.internal)?.address;
-if (!ip) { console.log('No network address to listen on: skipped.'); process.exit(0); }
+if (!ip) { console.error('FAILED: no network address to listen on, so the seal check did not run.'); process.exit(1); }
 let got = [];
 const udp = dgram.createSocket('udp4').on('message', () => got.push('udp')); await new Promise((r) => udp.bind(0, ip, r));
 const tcp = net.createServer((c) => { got.push('tcp'); c.destroy(); }); await new Promise((r) => tcp.listen(0, ip, r));
@@ -48,7 +68,7 @@ for (const k of Object.keys(WAYS)) {
   fs.writeFileSync(path.join(home, `.ambition-team/work/${id}/work.json`), JSON.stringify({ id, who: 'designer', kind: 'page', file: 'index.html', mode: 'local', slug: k, title: k, state: 'ready', version: 1, madeAt: '2026-12-01', rulesUsed: [] }));
   fs.writeFileSync(path.join(home, `.ambition-team/work/${id}/v1/index.html`), page(k));
 }
-const game = await createGame({ home, quiet: true }), { chromium } = createRequire(path.join(import.meta.dirname, '../../app/'))('playwright');
+const game = await createGame({ home, quiet: true });
 const browser = await chromium.launch({ executablePath: chromePath() }), list = await (await fetch(`${game.url.replace('/?', '/api/work?')}`)).json(), failed = [];
 const settle = () => new Promise((r) => setTimeout(r, 900));
 // The hosted build: build-demo.mjs seals each page with its rules inside it, and puts its rules into index.html, which

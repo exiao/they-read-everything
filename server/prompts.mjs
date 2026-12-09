@@ -4,17 +4,18 @@ import { chatsOf } from './asks.mjs';
 
 const split = (text) => { const i = text.indexOf('===USER==='); return i < 0 ? [text, null] : [text.slice(0, i), text.slice(i + 10)]; };
 // Log text cannot close the tag it sits in.
-const inert = (s) => String(s ?? '').replace(/<(\/?)(memories|their_words|job|conversation|facts|rules_you_learned|said_to_be_wrong|told_before|records|finding|correction|about_them|room|team|projects|material|mission|missions|killed|done|records|rules_you_learned|project_folder|already_there|job|their_field|their_words)\b/gi, '< $1$2').replace(/===USER===/g, '');
+export const inert = (s) => String(s ?? '').replace(/<(\/?)(memories|their_words|job|conversation|facts|rules_you_learned|said_to_be_wrong|told_before|records|finding|correction|about_them|room|team|projects|material|mission|missions|killed|done|records|rules_you_learned|project_folder|already_there|job|their_field|their_words|items|item)\b/gi, '< $1$2').replace(/===USER===/g, '');
 
 /** -> { system, prompt }. `around`: extra text for the system prompt, before and after the wrapper. Without a user part in the file, the variables are listed under tags. */
-export function fill(text, vars, { before = '', after = '' } = {}) {
+export function fill(text, vars, { before = '', after = '', trusted = null } = {}) {
   const [sys, user] = split(text);
-  const put = (t) => t.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in vars ? inert(vars[k]) : m));
+  const safe = (k) => (trusted?.has?.(k) ? String(vars[k] ?? '') : inert(vars[k]));
+  const put = (t) => t.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in vars ? safe(k) : m));
   const prompt = user ?? Object.keys(vars).map((k) => `<${k}>\n{{${k}}}\n</${k}>`).join('\n');
   return { system: [OWN_MARK, before, put(sys).trim(), after].filter(Boolean).join('\n\n'), prompt: put(prompt).trim() };
 }
 
-const ENGINE = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
+const ENGINE = { neon: 'Gemini 4 (Neon + Argon)', claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 export const dayTime = (t) => { const d = new Date(t), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 export const weekday = (t) => new Date(t).toLocaleDateString('en-GB', { weekday: 'short' });
 

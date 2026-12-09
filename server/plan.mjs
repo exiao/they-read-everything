@@ -44,7 +44,7 @@ export async function makePlan({ engine, cwd, cast, store, asks, mission: m, mad
     records: rec.text, made, rules: store.rules(m.who).map((r, i) => `${i + 1}. ${r.text}`).join('\n') || 'none yet', files: redact(folderFor(m)),
   }, { before: p.body });
   let said = '';
-  await run({ id: engine, job: 'talk', system, prompt, cwd, onText: (d) => { said += d; }, signal, timeoutMs: 90000 });
+  await run({ id: engine, job: 'plan', system, prompt, cwd, onText: (d) => { said += d; }, signal, timeoutMs: 90000 });
   return planLine(said, squash(`${m.title}.`));
 }
 /**

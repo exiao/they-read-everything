@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { run, cannotWork } from './engines.mjs';
 import { retrieve } from './memory.mjs';
-import { fill, askLineWithId, dayOf, dayTime, weekday } from './prompts.mjs';
+import { fill, inert, askLineWithId, dayOf, dayTime, weekday } from './prompts.mjs';
 import { findQuote, jsonStream, speech, squash, trimTo, words, stem, redact } from './text.mjs';
 import { chatsOf, distinct, sittings, spoken } from './asks.mjs';
 import { aiTurns } from './logs.mjs';
@@ -16,7 +16,7 @@ import { KINDS, EXT } from './cast.mjs';
 import crypto from 'node:crypto';
 import { sessionOf } from './sessions.mjs';
 
-const PER_PERSON = 14, ALL = 250, TURNS = 90, MOST = 5, BIG = new Set(['world', 'film', 'game']);
+const PER_PERSON = 10, ALL = 180, TURNS = 55, MOST = 5, BIG = new Set(['world', 'film', 'game']);
 // What the fact check may read: every typed line from just before the first cited one to the end of each cited chat. A chat
 // too long for this is not checked in part: its card stays off the board.
 const RECORD_BUDGET = 60000;
@@ -48,7 +48,7 @@ const upTo = (s, n, more = '') => {
  *   local   no folder: it stays with the team
  */
 export function placeOf({ kind, project: p }, engine) {
-  if (kind === 'code') return engine === 'gemini' ? 'patch' : 'repo';
+  if (kind === 'code') return engine === 'gemini' || engine === 'neon' ? 'patch' : 'repo';
   return p?.path ? 'folder' : 'local';
 }
 /** Where a mission ends up. Decided here, never by the model. */
@@ -162,7 +162,7 @@ export async function factCheck(m, { engine, fallback = engine, onDown = () => {
   const { system, prompt } = fill(cast.prompt('check'), { days, today: now ? dayOf(now) : 'not known', records: rec.text, mission: JSON.stringify({ title: m.said.title, why: m.said.why, quote: m.quote.text, kind: m.deliverable.kind, brief: m.brief }) });
   let r = null;
   // Each attempt keeps its own answer, and only an attempt that finished gives the verdict.
-  const ask = async (id) => { let got = null; await run({ id, job: 'talk', system, prompt, cwd, onText: jsonStream((o) => { got ??= o; }), signal, timeoutMs: 45000 }); return got; };
+  const ask = async (id) => { let got = null; await run({ id, job: 'check', system, prompt, cwd, onText: jsonStream((o) => { got ??= o; }), signal, timeoutMs: 45000 }); return got; };
   try { r = await ask(engine); } catch (e) {
     if (signal?.aborted) throw e;
     if (!cannotWork(e)) return null;
@@ -175,6 +175,156 @@ export async function factCheck(m, { engine, fallback = engine, onDown = () => {
   if (r.ok === false) return { no: redact(speech(String(r.reason ?? ''), 120)) };
   const put = (k) => (typeof r[k] === 'string' && r[k].trim() ? speech(r[k], 200) : m.said[k]);
   return { ...m, said: { title: put('title'), why: put('why') }, brief: typeof r.brief === 'string' && r.brief.length > 80 ? squash(r.brief).slice(0, 2400) : m.brief };
+}
+
+/** Robustly parses batch fact-check verdicts from {"results":[...]}, a JSON array, or NDJSON lines. */
+export function parseBatchVerdicts(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return null;
+  const validItem = (x) => x && typeof x === 'object' && typeof x.id === 'string' && typeof x.ok === 'boolean';
+  const tryJson = (raw) => {
+    try {
+      const v = JSON.parse(raw);
+      if (Array.isArray(v)) { const items = v.filter(validItem); return items.length ? items : null; }
+      if (v && typeof v === 'object' && Array.isArray(v.results)) { const items = v.results.filter(validItem); return items.length ? items : null; }
+      if (validItem(v)) return [v];
+    } catch { /* try next shape */ }
+    return null;
+  };
+  const unfenced = s.replace(/^```(?:json)?\s*\n?/i, '').replace(/\n?```\s*$/i, '').trim();
+  const direct = tryJson(unfenced);
+  if (direct) return direct;
+  const objMatch = /\{[\s\S]*"results"\s*:\s*\[[\s\S]*\][\s\S]*\}/.exec(unfenced);
+  if (objMatch) { const got = tryJson(objMatch[0]); if (got) return got; }
+  const arrMatch = /\[[\s\S]*\]/.exec(unfenced);
+  if (arrMatch) { const got = tryJson(arrMatch[0]); if (got) return got; }
+  const collected = [];
+  const feed = jsonStream((o) => {
+    if (Array.isArray(o?.results)) { for (const x of o.results) if (validItem(x)) collected.push(x); }
+    else if (validItem(o)) collected.push(o);
+  });
+  feed(unfenced);
+  return collected.length ? collected : null;
+}
+
+/**
+ * Checks a batch of candidate missions in ONE fast LLM call using prompts/check-batch.md.
+ * Builds all log records in parallel in Node, drops echoes and over-budget chats immediately,
+ * and falls back cleanly to parallel single factCheck() calls if check-batch is absent or unparseable.
+ */
+export async function factCheckBatch(candidates, ctx) {
+  const { engine, fallback = engine, mainEngine = engine, engineFor = null, workRoot = null, onDown = () => {}, cwd, cast, asks, days, now = null, signal } = ctx;
+  if (!candidates?.length) return { results: [], missions: [], agentError: null };
+
+  const settleCtx = { engine: mainEngine, engineFor, workRoot: workRoot ?? cwd ?? '' };
+  const prepared = await Promise.all(candidates.map(async (m, idx) => ({ m, idx, rec: await recordsOf(m, { asks }) })));
+  const results = new Array(candidates.length);
+  const surviving = [];
+
+  for (const item of prepared) {
+    if (item.rec.echo) {
+      results[item.idx] = { id: item.m.id, ok: false, mission: null, echo: true, reason: 'check' };
+    } else if (item.rec.tooLong) {
+      results[item.idx] = { id: item.m.id, ok: false, mission: null, tooLong: true, reason: 'chat too long to check' };
+    } else {
+      surviving.push(item);
+    }
+  }
+
+  if (!surviving.length) return { results, missions: [], agentError: null };
+
+  let batchTemplate = null;
+  try { batchTemplate = cast?.prompt?.('check-batch') || null; } catch { batchTemplate = null; }
+
+  let verdictsById = null;
+  let agentError = null;
+
+  if (batchTemplate) {
+    const itemsText = surviving.map(({ m, rec }) => {
+      const payload = JSON.stringify({ id: m.id, title: m.said.title, why: m.said.why, quote: m.quote.text, kind: m.deliverable.kind, brief: m.brief });
+      return `<item id="${m.id}">\n<mission>\n${inert(payload)}\n</mission>\n<records>\n${inert(rec.text)}\n</records>\n</item>`;
+    }).join('\n\n');
+    const { system, prompt } = fill(batchTemplate, {
+      days,
+      today: now ? dayOf(now) : 'not known',
+      items: itemsText,
+    }, { trusted: new Set(['items']) });
+
+    const askBatch = async (id) => {
+      const res = await run({ id, job: 'check', system, prompt, cwd, signal, timeoutMs: 90000 });
+      return parseBatchVerdicts(res.final || res.text);
+    };
+
+    let parsed = null;
+    try {
+      parsed = await askBatch(engine);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      if (cannotWork(e)) {
+        if (fallback === engine) agentError = e;
+        else {
+          onDown(engine);
+          try { parsed = await askBatch(fallback); } catch (e2) {
+            if (signal?.aborted) throw e2;
+            agentError = e2;
+          }
+        }
+      }
+    }
+
+    if (parsed?.length) {
+      const wantIds = new Set(surviving.map((x) => x.m.id));
+      const map = new Map();
+      for (const v of parsed) if (wantIds.has(v.id) && !map.has(v.id)) map.set(v.id, v);
+      if (map.size > 0) verdictsById = map;
+    }
+  }
+
+  if (agentError) {
+    for (const { m, idx } of surviving) {
+      results[idx] = { id: m.id, ok: false, mission: null, reason: 'agent could not check', err: agentError };
+    }
+    return { results, missions: [], agentError };
+  }
+
+  if (verdictsById) {
+    for (const { m, idx } of surviving) {
+      const r = verdictsById.get(m.id);
+      if (!r) {
+        results[idx] = { id: m.id, ok: false, mission: null, reason: 'check' };
+      } else if (r.ok === false) {
+        results[idx] = { id: m.id, ok: false, mission: null, reason: 'check', why: redact(speech(String(r.reason ?? ''), 120)) };
+      } else {
+        const put = (k) => (typeof r[k] === 'string' && r[k].trim() ? speech(r[k], 200) : m.said[k]);
+        const updated = {
+          ...m,
+          said: { title: put('title'), why: put('why') },
+          brief: typeof r.brief === 'string' && r.brief.length > 80 ? squash(r.brief).slice(0, 2400) : m.brief,
+        };
+        results[idx] = { id: m.id, ok: true, mission: settle(updated, settleCtx) };
+      }
+    }
+  } else {
+    // Fallback cleanly to parallel single factCheck() calls if check-batch prompt is missing or response could not be parsed.
+    const checkedAll = await Promise.all(surviving.map(async ({ m, idx }) => {
+      const res = await factCheck(m, { engine, fallback, onDown, cwd, cast, asks, days, now, signal });
+      if (res?.err) return { idx, entry: { id: m.id, ok: false, mission: null, reason: 'agent could not check', err: res.err } };
+      if (res?.tooLong) return { idx, entry: { id: m.id, ok: false, mission: null, tooLong: true, reason: 'chat too long to check' } };
+      if (res?.no !== undefined) return { idx, entry: { id: m.id, ok: false, mission: null, reason: 'check', why: res.no } };
+      if (!res) return { idx, entry: { id: m.id, ok: false, mission: null, reason: 'check' } };
+      return { idx, entry: { id: m.id, ok: true, mission: settle(res, settleCtx) } };
+    }));
+    for (const { idx, entry } of checkedAll) {
+      results[idx] = entry;
+      if (entry.err && !agentError) agentError = entry.err;
+    }
+  }
+
+  return {
+    results,
+    missions: results.filter((r) => r?.ok && r.mission).map((r) => r.mission),
+    agentError,
+  };
 }
 
 /** The lines the model reads: all of a small month; the strongest per person and the last five days of a big one. The AI's turns round the ones that matter. */
@@ -224,42 +374,69 @@ export async function readMissions({ engine, reviewer = engine, engineFor = null
   // Named almost the same, in the same project. Work that is the same in other words is the reading's to avoid.
   const sameWork = (m, x) => (m.project?.name ?? null) === (x.project?.name ?? null) && like(m.title, x.title) >= 0.8;
   const taken = (m) => [...onBoard, ...out.missions, ...(spare ? [spare] : [])].some((x) => sameWork(m, x));
-  let offered = 0; const PER_READ = 9;
-  let said = Promise.resolve(); // checked side by side, put on the board in order
+  const PER_READ = 9;
   const drop = (reason, raw, why) => { out.dropped[reason] = (out.dropped[reason] ?? 0) + 1; if (raw?.title && reason !== 'more than five') { const title = redact(speech(raw.title, 120)); out.left.push({ who: raw.who, title, reason }); if (why) reasons.set(title, why); } };
-  const take = (raw) => {
-    if (raw.kind === 'domain' || (raw.domain && !raw.who)) { out.domain = speech(raw.domain, 60); return; }
-    if (!raw.who) return;
-    if (++offered > PER_READ) return drop('more than nine', raw); // bounds the checks one reading can start
-    const checked = checkMission(raw, ctx).then(async ({ mission, reason }) => { if (!mission) return { m: null, reason }; const m = await factCheck(mission, { engine: reviewer, fallback: engine, onDown, cwd, cast, asks, days, now, signal });
-      if (m?.err) { out.agentError = m.err; return { m: null, reason: 'agent could not check' }; }
-      if (m?.tooLong) return { m: null, reason: 'chat too long to check' }; if (m?.no !== undefined) return { m: null, reason: 'check', why: m.no }; return { m: m && settle(m, ctx), reason: 'check' }; });
-    checked.catch(() => {});
-    said = said.then(async () => {
-      const { m, reason, why } = await checked.catch((e) => ({ m: null, reason: e.message })); if (!m) return drop(reason, raw, why);
-      if (out.missions.length >= MOST) return drop('more than five', raw);
-      if (taken(m)) return drop('same work', raw);
+  let spare = null;
+
+  const runRound = async (also = [], roundNum = 1) => {
+    let offered = 0;
+    const valid = [];
+    let checks = Promise.resolve();
+    const take = (raw) => {
+      if (raw.kind === 'domain' || (raw.domain && !raw.who)) { out.domain = speech(raw.domain, 60); return; }
+      if (!raw.who) return;
+      if (++offered > PER_READ) return drop('more than nine', raw); // bounds the checks one reading can start
+      checks = checks.then(async () => {
+        const { mission, reason } = await checkMission(raw, ctx);
+        if (!mission) return drop(reason, raw);
+        valid.push({ raw, mission });
+      }).catch((e) => drop(e.message, raw));
+    };
+    const { system, prompt } = ask(also);
+    const call = run({ id: engine, job: 'read', system, prompt, cwd, onText: jsonStream(take), signal, timeoutMs: 240000 });
+    if (roundNum === 1) await call;
+    else await call.catch((e) => { if (signal?.aborted) throw e; });
+    await checks;
+    if (signal?.aborted || !valid.length) return;
+
+    const batch = await factCheckBatch(valid.map((v) => v.mission), {
+      engine: reviewer,
+      fallback: engine,
+      mainEngine: engine,
+      engineFor,
+      workRoot,
+      onDown,
+      cwd,
+      cast,
+      asks,
+      days,
+      now,
+      signal,
+    });
+    if (batch.agentError) out.agentError = batch.agentError;
+    for (let i = 0; i < valid.length; i++) {
+      const { raw } = valid[i], res = batch.results[i];
+      if (!res?.ok || !res.mission) { drop(res?.reason || 'check', raw, res?.why); continue; }
+      const m = res.mission;
+      if (out.missions.length >= MOST) { drop('more than five', raw); continue; }
+      if (taken(m)) { drop('same work', raw); continue; }
       // Each teammate does at most two: if this one is full, another who makes this kind takes it.
       const freed = BIG.has(m.deliverable.kind) && spare ? spare.who : null; // a film, world or game replaces the held card and takes its slot
       const full = (id) => (ctx.load.get(id) ?? 0) - (id === freed ? 1 : 0) >= 2;
-      if (full(m.who)) { const other = cast.people.find((p) => p.makes.includes(m.deliverable.kind) && !full(p.id)); if (!other) return drop('nobody free', raw); m.who = other.id; }
+      if (full(m.who)) { const other = cast.people.find((p) => p.makes.includes(m.deliverable.kind) && !full(p.id)); if (!other) { drop('nobody free', raw); continue; } m.who = other.id; }
       const count = (x, n) => ctx.load.set(x.who, (ctx.load.get(x.who) ?? 0) + n);
       // The last place on the board waits for a film, a world or a game, if four cards of words, rows, pages and code came first.
       const big = BIG.has(m.deliverable.kind), last = out.missions.length === MOST - 1 && !out.missions.some((x) => BIG.has(x.deliverable.kind));
-      if (last && !big) { if (spare) drop('more than five', raw); else { spare = m; count(m, 1); } return; }
+      if (last && !big) { if (spare) drop('more than five', raw); else { spare = m; count(m, 1); } continue; }
       if (big && spare) { drop('more than five', spare); count(spare, -1); spare = null; }
       count(m, 1); out.missions.push(m); onMission(m);
-    });
+    }
   };
-  let spare = null;
-  let { system, prompt } = ask();
-  await run({ id: engine, job: 'read', system, prompt, cwd, onText: jsonStream(take), signal, timeoutMs: 240000 });
-  await said;
-  if (out.missions.length + (spare ? 1 : 0) < MOST && !signal?.aborted) { // short board: one more reading, told what is taken or done
-    ({ system, prompt } = ask([...out.missions.map((m) => `${m.title} (on the board now)`), ...out.left.map((l) => `${l.title} (${reasons.get(l.title) || 'done or not wanted'})`)]));
-    out.rounds = 2; offered = 0;
-    await run({ id: engine, job: 'read', system, prompt, cwd, onText: jsonStream(take), signal, timeoutMs: 240000 }).catch((e) => { if (signal?.aborted) throw e; });
-    await said;
+
+  await runRound([], 1);
+  if (out.missions.length + (spare ? 1 : 0) < 3 && !signal?.aborted) { // only run a 2nd round if fewer than 3 solid missions passed
+    out.rounds = 2;
+    await runRound([...out.missions.map((m) => `${m.title} (on the board now)`), ...out.left.map((l) => `${l.title} (${reasons.get(l.title) || 'done or not wanted'})`)], 2);
   }
   if (spare) { out.missions.push(spare); onMission(spare); }
   return out;

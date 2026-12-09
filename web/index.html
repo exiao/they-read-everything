@@ -13,9 +13,10 @@
 <body>
 <canvas id="room" tabindex="0" role="application" aria-label="The studio. Arrow keys to walk, Enter to talk."></canvas>
 <div id="ui">
-  <button id="logbook" type="button" hidden aria-label="Logbook: the chats your team read"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="#2b2135" d="M3 1h10v1h1v13H3v-1H2V2h1z"/><path fill="#a02f47" d="M3 2h10v12H3z"/><path fill="#cc5160" d="M3 2h10v1H3z"/><path fill="#fbf3e0" d="M5 4h6v3H5z"/><path fill="#b4946e" d="M6 5h4v1H6z"/><path fill="#6d2039" d="M4 2h1v12H4z"/><path fill="#ffd275" d="M10 11h2v4l-1-1-1 1z"/></svg></button>
-  <header id="hud" hidden><p id="engine" class="tag"></p><p id="status" aria-live="off" hidden></p></header>
-  <section id="board" aria-label="Missions" hidden></section>
+  <header id="hud" hidden><button id="steps" type="button" class="steps-chip" aria-label="Lesson plan" hidden></button></header>
+  <button id="menu-btn" type="button" class="menu-btn" aria-label="Studio menu" aria-haspopup="dialog" hidden></button>
+  <section id="guide" aria-label="Guided step" hidden></section>
+  <nav id="board" aria-label="Squad dock" hidden></nav>
   <main id="panel"></main>
   <div id="viewer"></div>
   <p id="toast" role="status"></p>

@@ -52,18 +52,27 @@ const WORK = {
 export function createStubApi() {
   const board = new Map(MISSIONS.map((m) => [m.id, m]));
   const works = new Map();
+  const rules = [];
   let extra = 0;
   const play = (steps, on) => { let off = false; (async () => { for (const [ms, e, d] of steps) { await wait(ms); if (off) return; on(e, d); } })(); return () => (off = true); };
   const workOf = (id, version = 1, note) => {
     const m = board.get(id.replace(/^w/, 'k').replace(/-v\d+$/, '')) || [...board.values()].find((x) => x.workId === id);
     const kind = m.deliverable.kind;
-    return { id, missionId: m.id, who: m.who, kind, title: m.title, state: 'ready', version, seconds: 74, engine: 'claude', rulesUsed: note ? [note] : [], summary: 'Here it is. The numbers moved.', lands: m.lands,
+    const proposedRule = version > 1 && note ? { text: note, everyone: false, saved: false, dismissed: false } : null;
+    return { id, missionId: m.id, who: m.who, kind, title: m.title, state: 'ready', version, seconds: 74, engine: 'claude', rulesUsed: [], proposedRule, summary: 'Here it is. The numbers moved.', lands: m.lands,
       plan: PLAN, suggest: ['Lead with the 14%', 'Shorter, for a phone', 'Drop the test salon row'],
       landed: kind === 'code' ? { kind: 'branch', where: m.lands, files: [{ file: 'day-view.js', added: 9, removed: 5 }] } : { kind: m.project.path ? 'file' : 'local', where: m.lands, file: m.lands.split('/').pop() }, ...WORK[kind] };
   };
   return {
     recorded: false,
     hello: async () => ({ engines: [{ id: 'claude', label: 'Claude Code', installed: true, sessions: 44 }, { id: 'codex', label: 'Codex', installed: true, sessions: 12 }, { id: 'gemini', label: 'Gemini', installed: false }], engine: 'claude', from: 'claude', sample: true, hasRead: false }),
+    usage: async () => ({
+      recorded: false, sample: false, calls: 2, inputTokens: 11200, outputTokens: 2100, cachedTokens: 4800, totalTokens: 13300, costUsd: 0.06, hasReportedUsage: true,
+      runs: [
+        { at: new Date().toISOString(), engine: 'codex', label: 'Codex', job: 'read', tools: 'none', command: 'codex exec --ephemeral -s read-only -c model_reasoning_effort="low" (read-only, no shell)', ms: 4200, ok: true, usage: { inputTokens: 8200, outputTokens: 1100, totalTokens: 9300, costUsd: 0.04 } },
+        { at: new Date().toISOString(), engine: 'codex', label: 'Codex', job: 'make', tools: 'make', command: 'codex exec --ephemeral -c model_reasoning_effort="low" -c web_search="disabled" (work-folder sandbox, no network)', ms: 8400, ok: true, usage: { inputTokens: 3000, outputTokens: 1000, totalTokens: 4000, costUsd: 0.02 } },
+      ],
+    }),
     setEngine: async () => ({}),
     setRoute: async () => ({}),
     scan: (_, on) => play([[300, 'progress', { files: 10, totalFiles: 56 }], [700, 'progress', { files: 56, totalFiles: 56 }], [500, 'reading', {}],
@@ -75,7 +84,7 @@ export function createStubApi() {
       const m = ask && { id: `k9${++extra}`, who, title: 'A deposits game for the all-hands', why: 'You asked just now.', quote: { text, t: new Date().toISOString(), project: 'deposits', chats: 1 },
         deliverable: { kind: 'game', file: 'index.html' }, project: { name: 'deposits', path: null, git: false }, lands: '~/.ambition-team/work/w9/index.html' };
       if (m) board.set(m.id, m);
-      return play([[500, 'delta', { text: ask ? 'Yes. I will put it on the board. ' : 'Mostly I read what you typed and look for what never got finished. ' }], [400, 'delta', { text: 'Press Go when you want it.' }],
+      return play([[500, 'delta', { text: ask ? 'Yes. I will put it on the board. ' : 'Mostly I read what you typed and look for what never got finished. ' }], [400, 'delta', { text: 'Tap Start building whenever you are ready.' }],
         ...(m ? [[200, 'mission', { mission: m }]] : []), [100, 'done', {}]], on);
     },
     events(id, on, after = 0) {
@@ -86,6 +95,23 @@ export function createStubApi() {
     },
     work: async () => [],
     comment: async (id, note) => { const v = (works.get(id)?.version || 1) + 1; works.set(id, workOf(id, v, note)); return { id, version: v }; },
+    getRules: async () => ({ rules: [...rules] }),
+    saveRule: async ({ who, text, from = '', all = false } = {}) => {
+      const clean = String(text || '').trim();
+      if (!clean) return { ok: false, rules: [...rules] };
+      const entry = { who, text: clean, from, all: !!all, at: new Date().toISOString() };
+      const idx = rules.findIndex((r) => r.who === who && r.text.toLowerCase() === clean.toLowerCase());
+      if (idx >= 0) rules[idx] = entry; else rules.push(entry);
+      return { ok: true, rule: entry, rules: [...rules] };
+    },
+    dismissRule: async () => ({ ok: true }),
+    removeRule: async ({ who, text } = {}) => {
+      const key = String(text || '').trim().toLowerCase();
+      for (let i = rules.length - 1; i >= 0; i--) {
+        if (rules[i].who === who && rules[i].text.toLowerCase() === key) rules.splice(i, 1);
+      }
+      return { ok: true, rules: [...rules] };
+    },
     learned: async () => ({ lines: [{ who: 'investor', text: 'Check the export before the number goes on a slide.' }, { who: 'marketer', text: 'No emojis, ever, for Margo.' }, { who: 'engineer', text: 'Overlap means two lanes, not a colour.' }] }),
     teach: async () => ({ paths: ['~/.claude/skills/team-investor/SKILL.md', '~/.claude/CLAUDE.md'] }),
     sessions: async (q = '') => {

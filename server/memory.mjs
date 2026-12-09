@@ -52,11 +52,50 @@ export function createStore(dir) {
     data: d, dir, save,
     /** What they told this person, and what they told somebody else that holds for everybody. */
     rules: (who) => Object.entries(d.rules).flatMap(([by, l]) => l.filter((r) => by === who || r.all).map((r) => ({ ...r, by }))).sort((a, b) => (a.at < b.at ? -1 : 1)),
+    /** All rules across every teammate sorted by `at`, deduplicated nicely. */
+    allRules() {
+      const items = [];
+      for (const [who, list] of Object.entries(d.rules)) {
+        for (const r of Array.isArray(list) ? list : []) {
+          const text = typeof r?.text === 'string' ? r.text.trim() : '';
+          if (!text) continue;
+          items.push({ who, text, from: r.from ?? '', at: r.at ?? '', all: !!r.all });
+        }
+      }
+      items.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      const seen = new Set(), out = [];
+      for (const item of items) {
+        const key = `${item.all ? '*' : item.who}|${item.text.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(item);
+      }
+      return out;
+    },
     addRule(who, text, from, all = false) {
       const t = typeof text === 'string' ? redact(squash(text)).slice(0, 300) : ''; if (!t) return null;
       const r = { text: t, from, at: new Date().toISOString(), all };
       d.rules[who] = [...(d.rules[who] ?? []).filter((x) => x.text.toLowerCase() !== t.toLowerCase()), r].slice(-20);
       save(); return { ...r, by: who };
+    },
+    /** Removes a rule by case-insensitive trimmed text match for `who`, or across all teammates when `!who`. */
+    removeRule(who, text) {
+      const needle = typeof text === 'string' ? squash(text).toLowerCase() : '';
+      if (!needle) return false;
+      const targets = who ? [who] : Object.keys(d.rules);
+      let removed = false;
+      for (const id of targets) {
+        const list = d.rules[id];
+        if (!Array.isArray(list) || !list.length) continue;
+        const next = list.filter((x) => squash(x?.text ?? '').toLowerCase() !== needle);
+        if (next.length !== list.length) {
+          if (next.length) d.rules[id] = next;
+          else delete d.rules[id];
+          removed = true;
+        }
+      }
+      if (removed) save();
+      return removed;
     },
     /** The rule a note became, said again as what holds for any piece. -> the rule as stored (redacted), or null when it was not there. */
     replaceRule(who, from, to) {

@@ -9,6 +9,9 @@ const WIN = { x: 206, y: 5, w: 132, h: 57 };
 export const BOARD = { x: 352, y: 10, w: 74, h: 42 };
 const FILM = { x: 444, y: 7, w: 82, h: 46 };
 export const DOOR = { x: 14, y: 16, w: 32, h: 56 };
+export const SHELF = { x: 212, y: 68, w: 128, h: 24 };
+export const ARCADE = { x: 176, y: 42, w: 26, h: 56 };
+export const SCREENS = { x: 128, y: 5, w: 42, h: 58 };
 // Where everyone works. seat: where they stand. front: where a visitor stands.
 export const DESKS = {
   designer: { seat: [118, 108], front: [118, 138] },
@@ -23,6 +26,9 @@ export const SPOTS = {
   coffee: { at: [34, 163], box: [4, 112, 52, 40] },
   window: { at: [272, 104], box: [206, 4, 132, 54] },
   whiteboard: { at: [390, 90], box: [350, 8, 78, 50] },
+  shelf: { at: [276, 102], box: [210, 66, 132, 28] },
+  arcade: { at: [189, 106], box: [174, 40, 30, 60] },
+  screens: { at: [160, 88], box: [126, 4, 46, 60] },
 };
 export const GATHER = { // a loose half circle at the whiteboard: x, y, direction faced
   designer: [350, 92, 2], storyteller: [423, 92, 3], expert: [328, 119, 2], investor: [425, 127, 3], engineer: [360, 127, 1], marketer: [392, 127, 1],

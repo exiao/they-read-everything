@@ -43,20 +43,23 @@ export function icon(name) {
 
 // Spoken text. Types on for the eye; a screen reader gets the whole line at once.
 // append() is for lines that arrive in pieces; finish() shows everything there is.
-export function speech(text = '', { cps = 55, cls = '' } = {}) {
+export function speech(text = '', { cps = 55, cls = '', steady = false } = {}) {
   const shown = h('span');
   const rest = h('span', { class: 'untyped' });
   const full = h('span', { class: 'sr-only' }, text);
   const el = h('p', { class: `speech ${cls}` }, full, h('span', { 'aria-hidden': 'true' }, shown, rest));
-  let all = text, n = 0, last = 0, raf = 0, open = false, ended;
+  let all = text, n = 0, f = 0, last = 0, raf = 0, open = false, ended;
   const done = new Promise((r) => (ended = r));
   const paint = () => { shown.textContent = all.slice(0, n); rest.textContent = all.slice(n); };
+  // Speed is characters per second of elapsed time, so a 120 Hz screen types no faster than a 60 Hz one.
   const tick = (now) => {
     raf = 0;
     if (!el.isConnected && last) return ended();
-    // A streamed answer may run ahead: type faster the further behind we are.
-    const speed = cps + Math.max(0, all.length - n - 80) * 1.5;
-    n = Math.min(all.length, n + Math.max(1, Math.round(((now - (last || now - 16)) / 1000) * speed)));
+    if (reduced.matches) return api.finish(); // reduced motion switched on mid-line
+    // A streamed answer may run ahead: type faster the further behind we are. A prewritten line (steady) never hurries.
+    const speed = steady ? cps : cps + Math.max(0, all.length - n - 80) * 1.5;
+    f = Math.min(all.length, f + (last ? Math.min(0.1, (now - last) / 1000) : 0) * speed);
+    n = Math.floor(f);
     last = now;
     paint();
     if (n < all.length) raf = requestAnimationFrame(tick);
@@ -69,7 +72,7 @@ export function speech(text = '', { cps = 55, cls = '' } = {}) {
     get text() { return all; },
     append(more) { open = true; all += more; paint(); kick(); },
     end() { open = false; full.textContent = all; if (n >= all.length) ended(); },
-    finish() { n = all.length; paint(); if (!open) ended(); },
+    finish() { if (raf) cancelAnimationFrame(raf); raf = 0; last = 0; n = f = all.length; paint(); if (!open) ended(); },
   };
   paint();
   if (text) kick(); 

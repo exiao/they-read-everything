@@ -10,7 +10,7 @@ import { listLogs, scanLogs } from './logs.mjs';
 import { weigh, countAsks } from './asks.mjs';
 import { createStore, readJson, writeJson } from './memory.mjs';
 import { loadCast } from './cast.mjs';
-import { detect, chooseEngine, engineFor, reviewerFor, warmUp, startedFrom, sweep, EngineError, killAll } from './engines.mjs';
+import { detect, chooseEngine, engineFor, reviewerFor, cannotWork, warmUp, startedFrom, sweep, EngineError, killAll, usageSnapshot, commandCatalog } from './engines.mjs';
 import { readMissions, publicMission, landsFor } from './read.mjs';
 import { makePlan } from './plan.mjs';
 import { talkTo } from './talk.mjs';
@@ -31,16 +31,25 @@ export const TEAM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 const ask = (cmd, args) => new Promise((r) => execFile(cmd, args, { timeout: 1500 }, (e, out) => r(e ? '' : out.trim())));
+const SYSTEM_SUFFIX = /(?:-(?:remote|mac(?:book|mini|pro|air)?|mini|pro|air|admin|local|work|dev|mbp|laptop|desktop|pc|user|box|host|home|vm|cloud|server|\d+))+$/i;
+const GENERIC_USER = /^(?:root|admin|administrator|user|guest|owner|system|default|nobody|ubuntu|debian)$/i;
+export function cleanFirstName(raw) {
+  let first = String(raw ?? '').trim().split(/\s+/)[0] ?? '';
+  first = first.replace(/_.*$/, '').replace(SYSTEM_SUFFIX, '');
+  if (!/^\p{L}[\p{L}'-]{1,20}$/u.test(first) || /[-']$/.test(first) || GENERIC_USER.test(first)) return null;
+  if (first === first.toLowerCase()) return first.replace(/(^|[-'])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());
+  return first;
+}
 async function realFirstName() {
-  const name = await ask('git', ['config', '--global', 'user.name']) || (process.platform === 'darwin' ? await ask('id', ['-F']) : '');
-  const first = name.split(/\s+/)[0] ?? '';
-  return /^\p{L}[\p{L}'-]{1,20}$/u.test(first) ? first : null;
+  const gitName = cleanFirstName(await ask('git', ['config', '--global', 'user.name']));
+  if (gitName) return gitName;
+  return process.platform === 'darwin' ? cleanFirstName(await ask('id', ['-F'])) : null;
 }
 
 /** What made things may do. The sandbox part keeps them sealed even when the address is opened directly. */
-export const madeHeaders = (port) => ({
+export const madeHeaders = (port, publicHost = null) => ({
   // 'self' alone means nothing to some browsers once a page is sandboxed
-  'content-security-policy': `${madeRules(`'self' http://127.0.0.1:${port}`)}; sandbox allow-scripts allow-pointer-lock`,
+  'content-security-policy': `${madeRules(`'self' http://127.0.0.1:${port}${publicHost ? ` https://${publicHost}:${port}` : ''}`)}; sandbox allow-scripts allow-pointer-lock`,
   'access-control-allow-origin': '*', 'referrer-policy': 'no-referrer', 'x-dns-prefetch-control': 'off', 'permissions-policy': 'camera=(), microphone=(), geolocation=(), clipboard-read=()',
 });
 
@@ -73,7 +82,7 @@ export async function sampleFolders(work) {
  * sample     use the bundled month; its state is kept apart
  * Throws { code: 'open', url } when the same game is already running.
  */
-export async function createGame({ home = process.env.TEAM_HOME || os.homedir(), dataHome, sample = false, days = 30, port = 0, quiet = false } = {}) {
+export async function createGame({ home = process.env.TEAM_HOME || os.homedir(), dataHome, sample = false, days = 30, port = 0, madePort: fixedMadePort = 0, publicHost = process.env.TEAM_PUBLIC_HOST || null, quiet = false } = {}) {
   const meta = sample ? readJson(path.join(TEAM, 'sample/sample.json'), {}) : null;
   const logs = sample ? path.join(TEAM, 'sample/home') : dataHome ? path.resolve(dataHome) : home;
   const dir = path.join(home, '.ambition-team', sample ? 'sample' : '');
@@ -105,17 +114,24 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
 
   async function look() {
     const files = listLogs(logs, sample ? 0 : Date.now() - days * 864e5);
-    engines = (await detect(files, versions)).map((e) => ({ ...e, current: e.id === startedFrom(), read: !store.data.skip.includes(e.id) }));
+    engines = (await detect(files, versions)).map((e) => ({ ...e, current: e.id === startedFrom(), read: e.id === 'neon' ? false : !store.data.skip.includes(e.id) }));
     return files.filter((f) => !store.data.skip.includes(f.engine));
   }
-  const engineNow = () => { const id = chooseEngine(engines, store.data.engine); if (!id) throw new EngineError('missing', 'There is no Claude Code, Codex or Gemini on this computer.', 'claude'); return id; };
-
-  // Each kind to the agent best at it, unless the player keeps everything on their own agent (store.data.route === false).
-  // An agent that turned out signed out or out of its limit is left out until the game starts again.
-  const down = new Set(), routing = () => store.data.route !== false;
+  const down = new Set(), routing = () => store.data.route === true;
   const others = () => engines.filter((e) => !down.has(e.id));
+  const engineNow = () => { const id = chooseEngine(others(), store.data.engine); if (!id) throw new EngineError('missing', 'There is no Gemini 4 (Neon + Argon), Claude Code, Codex or Gemini available.', 'claude'); return id; };
+  const bestLocalAgent = () => {
+    const local = others().filter((e) => ['claude', 'codex', 'gemini'].includes(e.id));
+    const top = [...local].filter((e) => (e.sessions ?? 0) > 0).sort((a, b) => (b.sessions ?? 0) - (a.sessions ?? 0))[0];
+    if (top) return top.id;
+    return local.find((e) => e.installed)?.id ?? 'claude';
+  };
+
+  // Stay on one consistent model/account by default unless the player explicitly opts into multi-engine routing (store.data.route === true).
+  // An agent that turned out signed out or out of its limit is left out until the game starts again.
   const pick = (kind) => (routing() ? engineFor(kind, others(), engineNow()) : engineNow());
-  const works = createWorkshop({ dir, cast, store, engineNow, engineFor: pick, onDown: (id) => down.add(id), canWatch: () => routing() && others().some((e) => e.id === 'gemini' && e.installed), context: () => ({ asks, now: now(), read, firstName }), madeUrl: (id, v, file) => `http://127.0.0.1:${madePort}/m/${id}/${sign(id)}/v${v}/${file}` });
+  const madeOrigin = () => (publicHost ? `https://${publicHost}:${madePort}` : `http://127.0.0.1:${madePort}`);
+  const works = createWorkshop({ dir, cast, store, engineNow, engineFor: pick, onDown: (id) => down.add(id), canWatch: () => routing() && others().some((e) => e.id === 'gemini' && e.installed), context: () => ({ asks, now: now(), read, firstName }), madeUrl: (id, v, file) => `${madeOrigin()}/m/${id}/${sign(id)}/v${v}/${file}`, checkUrl: (id, v, file) => `http://127.0.0.1:${madePort}/m/${id}/${sign(id)}/v${v}/${file}` });
 
   // One scan at a time; everyone who opens /api/scan hears it from the start.
   function startScan() {
@@ -147,7 +163,25 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
         result.engine = engineNow();
         emit('reading', { engine: result.engine });
         const t0 = Date.now();
-        const out = await readMissions({ engine: result.engine, reviewer: routing() ? reviewerFor(others(), result.engine) : result.engine, engineFor: pick, onDown: (id) => down.add(id), cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
+        const runRead = (eng) => readMissions({ engine: eng, reviewer: routing() ? reviewerFor(others(), eng) : eng, engineFor: pick, onDown: (id) => down.add(id), cwd: scratch, cast, store, asks, now: r.now, days, projects, firstName, workRoot, signal: s.ctl.signal, onBoard: carried, onMission: (m) => { result.missions.push(m); publish(); emit('mission', publicMission(m)); } });
+        let out;
+        try {
+          out = await runRead(result.engine);
+        } catch (e) {
+          if (result.engine === 'neon' && cannotWork(e) && !s.ctl.signal.aborted) {
+            down.add('neon');
+            const localId = others().some((x) => x.installed && x.id !== 'neon') ? bestLocalAgent() : null;
+            if (localId && others().some((x) => x.id === localId && x.installed)) {
+              result.engine = localId;
+              emit('reading', { engine: localId, fallbackFrom: 'neon', reason: e.message });
+              out = await runRead(localId);
+            } else {
+              throw e;
+            }
+          } else {
+            throw e;
+          }
+        }
         result.domain = out.domain; result.left = out.left; counts.readMs = Date.now() - t0; counts.dropped = out.dropped;
         if (!out.missions.length) throw out.agentError ?? new EngineError('failed', 'The answer had nothing in it that could be checked.', result.engine);
         publish(); saveRead();
@@ -204,29 +238,32 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     const p = cast.person(b.who), text = typeof b.text === 'string' ? speech(redact(b.text), 1000) : '';
     if (!p) throw fail(404, 'Nobody here has that name.');
     if (!text) throw fail(400, 'Say something.');
-    if (!read) throw fail(409, 'They have not read your month yet.');
+    if (!read && p.id !== 'investor') throw fail(409, 'They have not read your month yet.');
     if (!engines.length) await look();
     const engine = engineNow(), out = sse(req, res), ctl = new AbortController(), history = talks.get(p.id) ?? [];
     res.on('close', () => ctl.abort());
     try {
-      const r = await talkTo({ engine, engineFor: pick, cwd: scratch, cast, store, asks, board: board(read), made: works.teamSoFar(), projects: read.projects ?? [], who: p.id, text, history, now: now(), firstName, workRoot, signal: ctl.signal, onDelta: (t) => out.event('delta', { text: t }) });
+      const r = await talkTo({ engine, engineFor: pick, cwd: scratch, cast, store, asks, board: board(read), made: works.teamSoFar(), projects: read?.projects ?? [], who: p.id, text, history, now: now(), firstName, workRoot, allowMission: Boolean(read), signal: ctl.signal, onDelta: (t) => out.event('delta', { text: t }) });
       talks.set(p.id, [...history, { who: 'player', text }, { who: p.id, text: r.said }].slice(-6));
       store.remember(p.id, 'talk', `They said to ${p.name}: ${text}`, 5);
-      if (r.mission) { read.missions.push(r.mission); saveRead(); out.event('mission', publicMission(r.mission)); }
+      if (r.mission && read) { read.missions.push(r.mission); saveRead(); out.event('mission', publicMission(r.mission)); }
       out.event('done', { text: r.said });
     } catch (e) { out.event('error', e instanceof EngineError ? e.toJSON() : { code: 'failed', message: e.message, engine }); }
     out.end();
   }
   async function endingRoute(write, b = {}) {
     if (!engines.length) await look();
-    const engine = ['claude', 'codex', 'gemini'].includes(b.engine) ? b.engine : engineNow();
+    const requested = ['neon', 'claude', 'codex', 'gemini'].includes(b.engine) ? b.engine : null;
+    const engine = requested ?? engineNow();
+    const runEngine = requested && engines.some((e) => e.id === requested && e.installed) ? requested : (chooseEngine(engines, store.data.engine) ?? engine);
     // Said again only when something happened since.
     const sig = JSON.stringify([today(), works.list().map((w) => [w.id, w.version, w.state]), store.data.killed.length, Object.values(store.data.rules).flat().length]);
-    if (store.data.ending?.sig !== sig) store.data.ending = { sig, lines: await learned({ engine, cwd: scratch, cast, store, works: works.list(), missions: read?.missions ?? [], now: now(), firstName }) };
+    if (store.data.ending?.sig !== sig) store.data.ending = { sig, lines: await learned({ engine: runEngine, cwd: scratch, cast, store, works: works.list(), missions: read?.missions ?? [], now: now(), firstName }) };
     store.save();
-    const kit = { home, engine, cast, store, sample };
+    const kitEngine = engine === 'neon' ? bestLocalAgent() : engine;
+    const kit = { home, engine: kitEngine, cast, store, sample };
     const files = kitFiles(kit).map(({ kind, who, path: p, state, lines }) => ({ kind, who, path: p, state, ...(lines && { lines }) }));
-    return { lines: store.data.ending.lines, engine, files, sample, ...(write && writeKit(kit)) };
+    return { lines: store.data.ending.lines, engine, kitEngine, files, sample, ...(write && writeKit(kit)) };
   }
 
   async function api(req, res, url) {
@@ -236,9 +273,33 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     const [, , a, id, act] = parts, post = req.method === 'POST';
     if (!post && req.method !== 'GET') throw fail(405, 'No.');
     const b = post ? await readBody(req) : null;
-    const key = `${req.method} ${a}${act ? `/${act}` : ''}`;
+    const sub = a === 'rules' && id && !act ? id : act;
+    const key = `${req.method} ${a}${sub ? `/${sub}` : ''}`;
     switch (key) {
-      case 'GET hello': await look(); return send(res, 200, { engines, engine: chooseEngine(engines, store.data.engine), route: routing(), sample, hasRead: !!(fresh(read) && read.missions.length), from: startedFrom(), user: { firstName }, people });
+      case 'GET hello': await look(); return send(res, 200, { engines, engine: chooseEngine(engines, store.data.engine), route: routing(), sample, hasRead: !!(fresh(read) && read.missions.length), from: startedFrom(), user: { firstName }, people, rules: store.allRules(), commands: commandCatalog() });
+      case 'GET usage': return send(res, 200, { sample, recorded: false, ...usageSnapshot() });
+      case 'GET rules': return send(res, 200, { rules: store.allRules() });
+      case 'POST rules': {
+        const p = cast.person(b?.who);
+        if (!p) throw fail(404, 'Nobody here has that name.');
+        const r = store.addRule(p.id, typeof b?.text === 'string' ? b.text : '', typeof b?.from === 'string' ? b.from : '', !!b?.all);
+        if (!r) throw fail(400, 'Say the rule to save.');
+        if (typeof b?.workId === 'string' && b.workId) works.markRuleSaved(b.workId, r.text);
+        store.remember(p.id, 'rule', `They saved a rule for ${r.all ? 'the whole team' : p.name}: ${r.text}`, 9);
+        return send(res, 200, { ok: true, rule: r, rules: store.allRules() });
+      }
+      case 'POST rules/dismiss': {
+        if (typeof b?.workId !== 'string' || !b.workId) throw fail(400, 'Which piece of work?');
+        works.dismissProposedRule(b.workId);
+        return send(res, 200, { ok: true });
+      }
+      case 'POST rules/remove': {
+        if (b?.who && !cast.person(b.who)) throw fail(404, 'Nobody here has that name.');
+        const text = typeof b?.text === 'string' ? b.text : '';
+        if (!text.trim()) throw fail(400, 'Which rule?');
+        const removed = store.removeRule(b?.who || null, text);
+        return send(res, 200, { ok: true, removed, rules: store.allRules() });
+      }
       case 'POST engine': { if (!engines.length) await look(); if (!engines.some((e) => e.id === b.id && e.installed)) throw fail(400, 'That one is not on this computer.'); store.data.engine = b.id; store.save(); warmUp(b.id); return send(res, 200, { engine: b.id }); }
       case 'POST route': { if (typeof b?.on !== 'boolean') throw fail(400, 'on is true or false.'); store.data.route = b.on; store.save(); return send(res, 200, { route: routing() }); } // off: the player's own agent does everything
       case 'POST reads': { // which AI's chats may be read
@@ -286,14 +347,14 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
     try {
       const url = new URL(req.url, 'http://127.0.0.1'), recorded = url.pathname.startsWith('/recorded/');
       // A sealed frame that loads a script sends "Origin: null". That is fine for the recording, which is public, and for nothing else.
-      if (!fromHere(req, game.address().port) && !(recorded && req.headers.origin === 'null' && fromHere({ headers: { host: req.headers.host } }, game.address().port))) throw fail(403, 'Not from here.');
+      if (!fromHere(req, game.address().port, publicHost) && !(recorded && req.headers.origin === 'null' && fromHere({ headers: { host: req.headers.host } }, game.address().port, publicHost))) throw fail(403, 'Not from here.');
       if (url.pathname.startsWith('/api/')) return await api(req, res, url);
       if (req.method !== 'GET' && req.method !== 'HEAD') throw fail(405, 'No.');
       const file = recorded ? fileIn(path.join(TEAM, 'sample/recorded'), url.pathname.slice(10)) : fileIn(path.join(TEAM, 'web'), url.pathname === '/' ? '/index.html' : url.pathname);
       if (!file) throw fail(404, 'There is nothing here.');
-      if (recorded && file.endsWith('.html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...madeHeaders(game.address().port) }); return res.end(seal(fs.readFileSync(file, 'utf8'))); }
-      const made = `http://127.0.0.1:${madePort}`;
-      sendFile(req, res, file, recorded && !file.endsWith('.json') ? madeHeaders(game.address().port) : {
+      if (recorded && file.endsWith('.html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...madeHeaders(game.address().port, publicHost) }); return res.end(seal(fs.readFileSync(file, 'utf8'))); }
+      const made = `http://127.0.0.1:${madePort}${publicHost ? ` https://${publicHost}:${madePort}` : ''}`;
+      sendFile(req, res, file, recorded && !file.endsWith('.json') ? madeHeaders(game.address().port, publicHost) : {
         'content-security-policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: ${made}; media-src 'self' blob: ${made}; font-src 'self' data:; connect-src 'self'; frame-src 'self' ${made}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
         'referrer-policy': 'no-referrer', 'cross-origin-opener-policy': 'same-origin',
       });
@@ -303,7 +364,7 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
   const made = http.createServer((req, res) => {
     try {
       const host = req.headers.host;
-      if (host !== `127.0.0.1:${madePort}` && host !== `localhost:${madePort}`) throw fail(403, 'Not from here.');
+      if (host !== `127.0.0.1:${madePort}` && host !== `localhost:${madePort}` && !(publicHost && host === `${publicHost}:${madePort}`)) throw fail(403, 'Not from here.');
       if (req.method !== 'GET' && req.method !== 'HEAD') throw fail(405, 'No.');
       const m = /^\/m\/(w[0-9a-f]{10})\/([\w-]{24})\/v(\d{1,3})\/([^?#]+)/.exec(req.url);
       const ok = m && crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(sign(m[1])));
@@ -312,22 +373,23 @@ export async function createGame({ home = process.env.TEAM_HOME || os.homedir(),
       if (!name || !fileIn(root, name)) throw fail(404, 'There is nothing here.');
       // Opened as a page of its own it could move itself anywhere. In the game's frame it cannot.
       if (req.headers['sec-fetch-dest'] === 'document' && req.headers['x-check'] !== CHECK) throw fail(403, 'Open it in the game.');
-      if (name.endsWith('.mp4')) { const m = openMade(root, name); if (!m) throw fail(404, 'There is nothing here.'); return sendFile(req, res, path.join(root, name), madeHeaders(madePort), m); }
+      if (name.endsWith('.mp4')) { const m = openMade(root, name); if (!m) throw fail(404, 'There is nothing here.'); return sendFile(req, res, path.join(root, name), madeHeaders(madePort, publicHost), m); }
       const body = readMade(root, name);
       if (!body) throw fail(404, 'There is nothing here.');
-      if (name.endsWith('.html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...madeHeaders(madePort) }); return res.end(req.method === 'HEAD' ? '' : seal(body.toString())); }
-      sendFile(req, res, path.join(root, name), madeHeaders(madePort));
+      if (name.endsWith('.html')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', ...madeHeaders(madePort, publicHost) }); return res.end(req.method === 'HEAD' ? '' : seal(body.toString())); }
+      sendFile(req, res, path.join(root, name), madeHeaders(madePort, publicHost));
     } catch (e) { problem(res, e); }
   });
   const listen = (s, p) => new Promise((ok, no) => { s.once('error', no); s.listen(p, '127.0.0.1', () => ok(s.address().port)); });
-  madePort = await listen(made, 0);
+  madePort = await listen(made, fixedMadePort).catch(async (e) => { if (e.code !== 'EADDRINUSE' || !fixedMadePort) throw e; return listen(made, 0); });
   const gamePort = await listen(game, port).catch(async (e) => { if (e.code !== 'EADDRINUSE') throw e; return listen(game, 0); });
   const url = `http://127.0.0.1:${gamePort}/?k=${token}`;
+  const publicUrl = publicHost ? `https://${publicHost}:${gamePort}/?k=${token}` : null;
   writeJson(lock, { url, pid: process.pid });
   const warm = look().then(() => warmUp(chooseEngine(engines, store.data.engine))).catch(() => {}); // so the first hello is quick
 
   return {
-    url, port: gamePort, madePort, token, dir, works, store, cast, ready: warm,
+    url, publicUrl, port: gamePort, madePort, token, dir, works, store, cast, ready: warm,
     async close() { scanning?.ctl.abort(); works.stopAll(); killAll(); fs.rmSync(lock, { force: true }); await closeBrowser(); for (const s of [game, made]) { s.closeAllConnections?.(); await new Promise((r) => s.close(r)); } },
   };
 }

@@ -58,7 +58,9 @@ function agentsState(file) {
 
 /** sample: the rules were given by somebody made up, and do not belong in anybody's real AI. Nor do lines in their instructions file. */
 export function kitFiles({ home, engine, cast, store, sample = false }) {
-  const dir = path.join(home, FOLDER[engine] ?? FOLDER.claude);
+  // Hosted 'neon' has no local skill folder of its own; map cleanly to a local coding agent directory (claude fallback).
+  const target = FOLDER[engine] ? engine : 'claude';
+  const dir = path.join(home, FOLDER[target]);
   const skills = cast.people.map((p) => {
     const folder = path.join(dir, `team-${p.id}`), file = path.join(folder, 'SKILL.md');
     let linked = false; try { linked = fs.lstatSync(folder).isSymbolicLink(); } catch { /* not there yet */ }
@@ -66,7 +68,7 @@ export function kitFiles({ home, engine, cast, store, sample = false }) {
     return { kind: 'skill', who: p.id, path: file, state: linked ? 'foreign' : state(file), rules: rules.map((r) => r.text), text: text(p, rules, cast) };
   });
   if (sample) return skills;
-  const file = path.join(home, AGENTS[engine] ?? AGENTS.claude), lines = agentsLines({ cast, store });
+  const file = path.join(home, AGENTS[target]), lines = agentsLines({ cast, store });
   return [...skills, { kind: 'agents', path: file, state: agentsState(file), lines, text: lines.join('\n') }];
 }
 export function writeKit(opts) {

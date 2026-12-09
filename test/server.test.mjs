@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
-import { createGame } from '../server/game.mjs';
-import { startProcess, killGroup, childEnv, run } from '../server/engines.mjs';
+import { createGame, cleanFirstName } from '../server/game.mjs';
+import { startProcess, killGroup, childEnv, run, chooseEngine, commandSummary, commandCatalog, extractUsage, usageSnapshot, resetUsage } from '../server/engines.mjs';
 import { kitFiles, writeKit } from '../server/kit.mjs';
-import { fileFromAnswer, doneLine, parseCsv, unsaid, forAgent, onlyKind, suggestions } from '../server/make.mjs';
+import { fileFromAnswer, doneLine, madeLine, parseCsv, unsaid, forAgent, onlyKind, suggestions } from '../server/make.mjs';
 import { forbidden, portable, seal } from '../server/seal.mjs';
 import { readMade, putMade } from '../server/web.mjs';
 import { planLine } from '../server/plan.mjs';
@@ -183,6 +185,11 @@ test('answers that carry the file inside', () => {
   assert.equal(fileFromAnswer('ok\n<<<FILE index.html\n<p>a</p>\nFILE>>>\nDONE {"summary":"s"}', 'index.html'), '<p>a</p>');
   assert.equal(fileFromAnswer('ok\n```html\n<p>b</p>\n```', 'index.html'), '<p>b</p>');
   assert.equal(doneLine('DONE {bad\nDONE {"summary":"s","rulesUsed":[1]}').summary, 's');
+  // "made" for the reveal: a string is kept (trimmed, capped); anything else is ignored and the build still counts.
+  assert.equal(madeLine(doneLine('DONE {"made":"  A screen of six stops.  ","summary":"s"}')), 'A screen of six stops.');
+  for (const made of ['{"a":1}', '["x"]', '42', 'null', 'true', '"   "']) assert.equal(madeLine(doneLine(`DONE {"made":${made},"summary":"s"}`)), null, made);
+  assert.equal(madeLine(null), null);
+  assert.ok(madeLine({ made: 'x '.repeat(200) }).length <= 141, 'capped');
 });
 
 test('the seal comes before every byte of the page, whatever its start looks like, here and in the hosted build', () => {
@@ -204,4 +211,235 @@ test('of an exception only its type and line go to the agent: none of its words'
   assert.equal(onlyKind('Error: TypeError: cannot read the salary of Margo Fischer (line 12)'), 'Error: TypeError (line 12)');
   assert.equal(onlyKind('Error: our Q3 layoffs list is private (line 3)'), 'Error: Error (line 3)');
   assert.doesNotMatch(onlyKind('console.error: Margo Fischer 4111'), /Margo|4111/); assert.doesNotMatch(onlyKind('renderFrame(3): secret plan'), /secret/);
+});
+
+test('chooseEngine: 0-session starting agent does not override an installed agent with chats; saved choice and active starting agent win', () => {
+  const mixed = [
+    { id: 'claude', installed: true, sessions: 147 },
+    { id: 'codex', installed: true, sessions: 510 },
+    { id: 'gemini', installed: true, sessions: 0 },
+  ];
+  assert.equal(chooseEngine(mixed, null, 'gemini'), 'codex', '0-session from agent falls back to most-used installed agent');
+  assert.equal(chooseEngine(mixed, 'gemini', 'codex'), 'gemini', 'explicit saved choice still wins even with 0 sessions');
+  assert.equal(chooseEngine(mixed, null, 'claude'), 'claude', 'from agent with sessions still wins');
+  assert.equal(chooseEngine(mixed, null, null), 'codex', 'without from, most-used installed agent wins');
+  assert.equal(chooseEngine(mixed, 'unknown', 'gemini'), 'codex', 'missing saved choice falls back cleanly');
+
+  const empty = [
+    { id: 'claude', installed: true, sessions: 0 },
+    { id: 'gemini', installed: true, sessions: 0 },
+  ];
+  assert.equal(chooseEngine(empty, null, 'gemini'), 'gemini', 'from agent wins when no installed agent has sessions');
+  assert.equal(chooseEngine(empty, null, null), 'claude', 'first installed wins when no sessions and no from');
+
+  const uninstalledMost = [
+    { id: 'codex', installed: false, sessions: 510 },
+    { id: 'gemini', installed: true, sessions: 0 },
+  ];
+  assert.equal(chooseEngine(uninstalledMost, null, 'gemini'), 'gemini', 'ignores uninstalled agents');
+  assert.equal(chooseEngine([{ id: 'codex', installed: false, sessions: 10 }], null, 'codex'), null);
+
+  const withNeon = [
+    { id: 'neon', installed: true, hosted: true, sessions: 0 },
+    ...mixed,
+  ];
+  assert.equal(chooseEngine(withNeon, null, 'claude'), 'neon', 'prefers Neon when available and no explicit engine saved');
+  assert.equal(chooseEngine(withNeon, 'claude', 'codex'), 'claude', 'explicit saved engine overrides Neon');
+  const neonOff = [
+    { id: 'neon', installed: false, hosted: true, sessions: 0 },
+    ...mixed,
+  ];
+  assert.equal(chooseEngine(neonOff, null, null), 'codex', 'falls back to local CLIs when Neon is unavailable');
+});
+
+test('cleanFirstName strips system suffixes and capitalizes login slugs without changing real names', () => {
+  assert.equal(cleanFirstName('aman-remote'), 'Aman');
+  assert.equal(cleanFirstName('aman-mac-mini'), 'Aman');
+  assert.equal(cleanFirstName('aman-mac'), 'Aman');
+  assert.equal(cleanFirstName('aman-admin'), 'Aman');
+  assert.equal(cleanFirstName('aman_remote'), 'Aman');
+  assert.equal(cleanFirstName('aman_khan'), 'Aman');
+  assert.equal(cleanFirstName('Aman-Remote'), 'Aman');
+  assert.equal(cleanFirstName('Eric Xiao'), 'Eric');
+  assert.equal(cleanFirstName('Mary-Jane Watson'), 'Mary-Jane');
+  assert.equal(cleanFirstName("O'Brien"), "O'Brien");
+  assert.equal(cleanFirstName('mary-jane'), 'Mary-Jane');
+  assert.equal(cleanFirstName('josé-remote'), 'José');
+  assert.equal(cleanFirstName('root'), null);
+  assert.equal(cleanFirstName('admin'), null);
+  assert.equal(cleanFirstName('a-remote'), null);
+  assert.equal(cleanFirstName(''), null);
+});
+
+test('extractUsage parses Claude, Codex, and Gemini events and returns null when omitted', () => {
+  assert.deepEqual(
+    extractUsage('claude', {
+      type: 'result',
+      result: 'done',
+      usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 4000, cache_creation_input_tokens: 500 },
+      total_cost_usd: 0.0425,
+    }),
+    { inputTokens: 1200, outputTokens: 300, cachedTokens: 4500, totalTokens: 6000, costUsd: 0.0425 },
+  );
+  assert.equal(extractUsage('claude', { type: 'assistant', message: { usage: { input_tokens: 10 } } }), null);
+  assert.equal(extractUsage('claude', { type: 'result', result: 'ok' }), null);
+  assert.deepEqual(
+    extractUsage('claude', { type: 'result', usage: { input_tokens: 50, output_tokens: 20 }, total_cost_usd: Number.NaN }),
+    { inputTokens: 50, outputTokens: 20, cachedTokens: 0, totalTokens: 70, costUsd: null },
+  );
+
+  assert.deepEqual(
+    extractUsage('codex', {
+      type: 'turn.completed',
+      usage: { input_tokens: 9000, cached_input_tokens: 6000, output_tokens: 450 },
+    }),
+    { inputTokens: 9000, outputTokens: 450, cachedTokens: 6000, totalTokens: 9450, costUsd: null },
+  );
+  assert.equal(extractUsage('codex', { type: 'item.completed', item: { type: 'agent_message', text: 'hi' } }), null);
+  assert.equal(extractUsage('codex', { type: 'turn.completed', usage: {} }), null);
+
+  assert.deepEqual(
+    extractUsage('gemini', {
+      event: 'result',
+      result: { status: 'SUCCESS', response: 'ok', usage: { input_tokens: 1500, output_tokens: 250, cached_tokens: 300 } },
+    }),
+    { inputTokens: 1500, outputTokens: 250, cachedTokens: 300, totalTokens: 1750, costUsd: null },
+  );
+  assert.deepEqual(
+    extractUsage('gemini', {
+      event: 'result',
+      result: { stats: { promptTokenCount: 2200, candidatesTokenCount: 310, cachedContentTokenCount: 800 } },
+    }),
+    { inputTokens: 2200, outputTokens: 310, cachedTokens: 800, totalTokens: 2510, costUsd: null },
+  );
+  assert.deepEqual(
+    extractUsage('gemini', { usage: { inputTokens: 400, outputTokens: 90 } }),
+    { inputTokens: 400, outputTokens: 90, cachedTokens: 0, totalTokens: 490, costUsd: null },
+  );
+  assert.equal(extractUsage('gemini', { event: 'result', result: { status: 'SUCCESS', response: 'ok' } }), null);
+
+  for (const bad of [null, undefined, '', 42, {}, []]) {
+    assert.equal(extractUsage('claude', bad), null);
+    assert.equal(extractUsage('codex', bad), null);
+    assert.equal(extractUsage('gemini', bad), null);
+  }
+});
+
+test('commandSummary and commandCatalog are accurate and never leak secrets or temp paths', () => {
+  assert.equal(
+    commandSummary('claude', 'make', 'make'),
+    'claude -p --model opus --effort low --tools Read,Write,Edit,Glob,Grep (no shell, no web, no .env)',
+  );
+  assert.equal(
+    commandSummary('claude', 'read', 'none'),
+    'claude -p --model sonnet --effort low --tools "" (text only, no files)',
+  );
+  assert.equal(
+    commandSummary('codex', 'make', 'make'),
+    'codex exec --ephemeral -c model_reasoning_effort="low" -c web_search="disabled" (work-folder sandbox, no network)',
+  );
+  assert.equal(
+    commandSummary('codex', 'read', 'none'),
+    'codex exec --ephemeral -s read-only -c model_reasoning_effort="low" (read-only, no shell)',
+  );
+  assert.equal(
+    commandSummary('gemini', 'make', 'make'),
+    'agy --sandbox --effort low -p ... (text only, all file & web tools blocked)',
+  );
+  assert.equal(
+    commandSummary('gemini', 'read', 'none'),
+    'agy --sandbox --effort low -p ... (text only, all file & web tools blocked)',
+  );
+  assert.match(commandSummary('neon', 'read', 'none'), /Gemini 4 Argon.*LOW thinking.*direct API/i);
+  assert.match(commandSummary('neon', 'check', 'none'), /Gemini 4 Neon.*LOW thinking.*direct API/i);
+  assert.match(commandSummary('neon', 'make', 'make', 'doc'), /Gemini 4 Argon.*LOW thinking.*direct API/i);
+  assert.match(commandSummary('neon', 'make', 'make'), /Gemini 4 Neon.*MEDIUM thinking.*direct API/i);
+
+  const cat = commandCatalog();
+  assert.deepEqual(Object.keys(cat.engines).sort(), ['claude', 'codex', 'gemini', 'neon']);
+  assert.equal(cat.estimates.length, 3);
+  assert.match(cat.planNote, /flat monthly subscriptions/i);
+  for (const summary of [
+    cat.engines.neon.read, cat.engines.neon.make,
+    cat.engines.claude.read, cat.engines.claude.make,
+    cat.engines.codex.read, cat.engines.codex.make,
+    cat.engines.gemini.read, cat.engines.gemini.make,
+  ]) {
+    assert.doesNotMatch(summary, /\/tmp\/|\/var\/|ambition-team-|sk-ant-|sk-proj-|Users\//);
+  }
+});
+
+test('GET /api/hello exposes commands, rules, route=false default and GET /api/usage reports the session ledger behind token auth', async (t) => {
+  resetUsage();
+  const h = fakeHome();
+  const g = await createGame({ home: h.home, quiet: true }), k = `?k=${g.token}`;
+  t.after(async () => { await g.close(); h.done(); resetUsage(); });
+
+  const helloRes = await call(g.port, `/api/hello${k}`);
+  assert.equal(helloRes.code, 200);
+  const hello = JSON.parse(helloRes.body);
+  assert.equal(hello.route, false, 'multi-engine routing defaults to off so the game stays on one consistent model');
+  assert.deepEqual(hello.rules, []);
+  assert.ok(hello.commands?.engines?.neon?.make);
+  assert.ok(hello.commands?.engines?.claude?.make);
+  assert.ok(hello.commands?.engines?.codex?.read);
+  assert.ok(hello.commands?.engines?.gemini?.read);
+  assert.equal(hello.commands.estimates.length, 3);
+  assert.equal(typeof hello.commands.planNote, 'string');
+
+  assert.equal((await call(g.port, '/api/usage')).code, 403);
+  assert.equal((await call(g.port, '/api/usage?k=wrong')).code, 403);
+
+  const usageRes = await call(g.port, `/api/usage${k}`);
+  assert.equal(usageRes.code, 200);
+  const usage = JSON.parse(usageRes.body);
+  assert.equal(usage.sample, false);
+  assert.equal(usage.recorded, false);
+  assert.equal(usage.calls, 0);
+  assert.equal(usage.totalTokens, 0);
+  assert.equal(usage.hasReportedUsage, false);
+  assert.deepEqual(usage.runs, []);
+  assert.deepEqual(usage.commands, commandCatalog());
+  assert.equal(usageSnapshot().calls, 0);
+});
+
+test('run() records command summary and extracted usage into usageSnapshot()', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-usage-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const fakeClaude = path.join(dir, 'claude');
+  fs.writeFileSync(
+    fakeClaude,
+    `#!/bin/sh\nprintf '{"type":"result","result":"ok","usage":{"input_tokens":100,"output_tokens":40,"cache_read_input_tokens":200,"cache_creation_input_tokens":10},"total_cost_usd":0.015}\\n'\n`,
+    { mode: 0o755 },
+  );
+  const enginesUrl = new URL('../server/engines.mjs', import.meta.url).href;
+  const script = `
+    import { run, usageSnapshot, resetUsage } from ${JSON.stringify(enginesUrl)};
+    resetUsage();
+    const out = await run({ id: 'claude', job: 'read', tools: 'none', system: 'sys', prompt: 'secret prompt text', cwd: ${JSON.stringify(dir)} });
+    const snap = usageSnapshot();
+    resetUsage();
+    const afterReset = usageSnapshot();
+    console.log(JSON.stringify({ out, snap, afterReset }));
+  `;
+  const raw = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, TEAM_AGENT_DIRS: dir },
+    encoding: 'utf8',
+  });
+  const { out, snap, afterReset } = JSON.parse(raw);
+  assert.equal(out.text, 'ok');
+  assert.equal(snap.calls, 1);
+  assert.equal(snap.inputTokens, 100);
+  assert.equal(snap.outputTokens, 40);
+  assert.equal(snap.cachedTokens, 210);
+  assert.equal(snap.totalTokens, 350);
+  assert.equal(snap.costUsd, 0.015);
+  assert.equal(snap.hasReportedUsage, true);
+  assert.equal(snap.runs.length, 1);
+  assert.equal(snap.runs[0].engine, 'claude');
+  assert.equal(snap.runs[0].ok, true);
+  assert.equal(snap.runs[0].command, commandSummary('claude', 'read', 'none'));
+  assert.doesNotMatch(snap.runs[0].command, /secret prompt text/);
+  assert.equal(afterReset.calls, 0);
+  assert.deepEqual(afterReset.runs, []);
 });

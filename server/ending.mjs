@@ -17,7 +17,7 @@ export async function learned({ engine, cwd, cast, store, works, missions, now, 
   const out = [];
   if (busy.length) try {
     const { system, prompt } = fill(cast.prompt('ending'), { firstName: firstName ?? 'the player', today: dayOf(now), team: busy.map((p) => `${p.id} · ${p.name} · ${p.role}`).join('\n'), missions: lines.join('\n') || 'none', rules: rules.join('\n') || 'none' });
-    await run({ id: engine, job: 'talk', system, prompt, cwd, signal, timeoutMs: 60000, onText: jsonStream((o) => { if (busy.some((p) => p.id === o.who) && o.text && !out.some((l) => l.who === o.who)) out.push({ who: o.who, text: speech(o.text, 90) }); }) });
+    await run({ id: engine, job: 'ending', system, prompt, cwd, signal, timeoutMs: 60000, onText: jsonStream((o) => { if (busy.some((p) => p.id === o.who) && o.text && !out.some((l) => l.who === o.who)) out.push({ who: o.who, text: speech(o.text, 90) }); }) });
   } catch (e) { if (signal?.aborted) throw e; }
   // A busy teammate the model missed says what they were taught; the others say nothing.
   return cast.people.map((p) => out.find((l) => l.who === p.id) ?? { who: p.id, text: busy.includes(p) ? store.rules(p.id).at(-1)?.text ?? '' : '' });

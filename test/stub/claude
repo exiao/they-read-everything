@@ -13,6 +13,11 @@ const end = (result) => { out({ type: 'result', subtype: 'success', is_error: fa
 const tag = (name) => new RegExp(`<${name}[^>]*>\\n?([\\s\\S]*?)\\n?</${name}>`).exec(prompt)?.[1] ?? '';
 
 if (arg('--tools') === 'Read,Write,Edit,Glob,Grep') await make();
+else if (system.includes('You check a batch of candidate missions')) {
+  const ids = [...prompt.matchAll(/<item id="([^"]+)">/g)].map((m) => m[1]);
+  const t = JSON.stringify({ results: ids.map((id) => ({ id, ok: true })) });
+  delta(t); end(t);
+}
 else if (system.includes('You check a mission')) { const t = '{"ok":true}'; delta(t); end(t); }
 else if (system.includes('# Before you start')) await plan();
 else if (system.includes('They are standing together')) ending();
@@ -67,6 +72,7 @@ async function make() {
     fs.writeFileSync(file, body);
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: path.resolve(file) } }] } });
   }
-  const done = `DONE ${JSON.stringify({ summary: `Here is ${title}. Look at the top first.`, commit: `Do ${title}`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], everyone: false, suggest: ['Lead with the 9.6%.', 'lead with the 9.6%', 'Send it to margo@tubside.example first', 'This one is far too long to tap on', 'Shorter, for a phone', 'One more', 'And a fifth'] })}`;
+  const proposedRule = fix !== 'none' && fix.length >= 6 ? { text: fix, everyone: false } : null;
+  const done = `DONE ${JSON.stringify({ made: `A ${kind === 'page' ? 'screen' : kind} for ${title.toLowerCase()}.`, summary: `Here is ${title}. Look at the top first.`, commit: `Do ${title}`, rulesUsed: rules.startsWith('1.') ? [{ rule: 1, did: 'Five lines, as you asked' }] : [], proposedRule, suggest: ['Lead with the 9.6%.', 'lead with the 9.6%', 'Send it to margo@tubside.example first', 'This one is far too long to tap on', 'Shorter, for a phone', 'One more', 'And a fifth'] })}`;
   say(done); end(done);
 }

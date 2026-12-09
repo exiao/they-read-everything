@@ -5,11 +5,16 @@ import path from 'node:path';
 const TYPE = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.woff2': 'font/woff2', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 
 /** A web page elsewhere can reach 127.0.0.1, under its own name (DNS rebinding) or with its own Origin. Neither gets in. */
-export function fromHere(req, port) {
+export function fromHere(req, port, publicHost = null) {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  const origins = hosts.map((h) => `http://${h}`);
+  if (publicHost) {
+    hosts.push(`${publicHost}:${port}`);
+    origins.push(`https://${publicHost}:${port}`);
+  }
   if (!hosts.includes(req.headers.host)) return false;
   const o = req.headers.origin;
-  return o === undefined || hosts.some((h) => o === `http://${h}`);
+  return o === undefined || origins.includes(o);
 }
 
 export function send(res, code, body, headers = {}) {

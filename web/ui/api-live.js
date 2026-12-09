@@ -75,6 +75,7 @@ export function createLiveApi(token) {
   return {
     recorded: false,
     hello: () => json('/api/hello'),
+    usage: () => json('/api/usage'),
     setEngine: (engine) => json('/api/engine', { id: engine }),
     setRoute: (on) => json('/api/route', { on }),
     scan: (opts, on) => stream('/api/scan' + (opts?.fresh ? '?fresh=1' : ''), null, ['done', 'error'], on),
@@ -99,6 +100,10 @@ export function createLiveApi(token) {
     },
     work: () => json('/api/work'),
     comment: (work, note) => json(`/api/work/${id(work)}/comment`, { note }),
+    getRules: () => json('/api/rules'),
+    saveRule: ({ who, text, from, all = false, workId } = {}) => json('/api/rules', { who, text, from, all, workId }),
+    dismissRule: (workId) => json('/api/rules/dismiss', typeof workId === 'object' && workId ? workId : { workId }),
+    removeRule: ({ who, text } = {}) => json('/api/rules/remove', { who, text }),
     sessions: (q) => json('/api/sessions' + (q ? '?q=' + encodeURIComponent(q) : '')),
     session: async (s) => { try { return await json(`/api/sessions/${id(s)}`); } catch (e) { if (e.code === '404') return null; throw e; } },
     learned: () => json('/api/ending'),

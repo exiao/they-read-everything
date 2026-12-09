@@ -77,10 +77,19 @@ test('code: Go says the plan, then works on a branch of its own; a comment makes
 
   const r = await post(`/api/work/${workId}/comment`, { note: w.suggest[1] });
   assert.equal(r.version, 2);
-  const mem = await (await fetch(url('/api/memory/engineer'))).json();
-  assert.deepEqual(mem.rules.map((x) => x.text), ['Shorter, for a phone'], 'the comment is a rule Kit keeps');
+  const memBefore = await (await fetch(url('/api/memory/engineer'))).json();
+  assert.deepEqual(memBefore.rules, [], 'a comment is NOT auto-saved as a permanent rule');
   const e2 = await events(await fetch(url(`/api/work/${workId}/events`))), w2 = e2.at(-1).data;
-  assert.ok(!e2.some((e) => e.event === 'plan'), 'no second plan'); assert.equal(w2.version, 2); assert.deepEqual(w2.rulesUsed, ['Shorter, for a phone'], 'and is seen to use, as the rule it keeps');
+  assert.ok(!e2.some((e) => e.event === 'plan'), 'no second plan'); assert.equal(w2.version, 2);
+  assert.deepEqual(w2.rulesUsed, [], 'rulesUsed only cites already-saved rules');
+  assert.equal(w2.lastNote, 'Shorter, for a phone');
+  assert.deepEqual(w2.proposedRule, { text: 'Shorter, for a phone', everyone: false, saved: false, dismissed: false }, 'reusable feedback comes back as a proposal');
+  const saved = await post('/api/rules', { who: 'engineer', text: w2.proposedRule.text, from: w2.title, all: false, workId });
+  assert.equal(saved.ok, true); assert.deepEqual(saved.rules.map((x) => x.text), ['Shorter, for a phone']);
+  const mem = await (await fetch(url('/api/memory/engineer'))).json();
+  assert.deepEqual(mem.rules.map((x) => x.text), ['Shorter, for a phone'], 'explicitly saved proposal becomes a rule Kit keeps');
+  const workAfterSave = (await (await fetch(url('/api/work'))).json()).find((x) => x.id === workId);
+  assert.equal(workAfterSave.proposedRule.saved, true, 'work marks the proposal saved');
   assert.equal(git('rev-list', '--count', `main..${branch}`), '2'); assert.match(git('show', `${branch}:day-view.js`), /Shorter, for a phone/);
   untouched();
 
@@ -106,6 +115,7 @@ test('delivered work lands in their folder on its own, never over another; Stop 
   const { workId: docId } = await post(`/api/mission/${d.id}/go`);
   const dw = (await ready(docId)).data, landed = path.join(notes, 'weekly-update.md');
   assert.deepEqual([dw.landed.kind, dw.landed.file], ['file', 'weekly-update.md']); assert.match(fs.readFileSync(landed, 'utf8'), /^# Save the weekly update/);
+  assert.equal(dw.made, 'A doc for save the weekly update as an instruction.', 'the builder\'s one-line "what this is" reaches the reveal');
   assert.equal(ngit('status', '--porcelain'), '?? weekly-update.md', 'only the new file'); assert.equal(ngit('branch', '--list', 'team/*'), '', 'and no branch');
   assert.equal(fs.readFileSync(path.join(notes, 'sent.md'), 'utf8'), sent);
   const k = await post(`/api/mission/${d.id}/stop`);
