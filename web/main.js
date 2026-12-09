@@ -13,6 +13,7 @@ import { portrait, paint, logo } from './ui/portraits.js';
 import { renderWork, kindOf } from './ui/viewer.js';
 import { logbook } from './ui/logbook.js';
 import { thumb } from './ui/thumb.js';
+import { beat, liveBeat, seen, remember } from './ui/guide.js';
 
 const params = new URLSearchParams(location.search);
 // The key is in the address once. After that it stays in this tab, not in the history.
@@ -23,6 +24,9 @@ const live = !!token && !params.has('sample');
 const S = { phase: 'open', engines: [], engine: null, sample: !live, hasRead: false, scan: {}, missions: new Map(), view: null };
 const open_ = ['new', 'working', 'failed']; // still to do; delivered work is done once it has been seen
 let api, world, stopScan = () => {};
+// The sample starts empty: each teammate holds their piece of Nell's month until you tap them (design/onboarding/spec.md).
+const held = new Map();
+const story = () => !!api?.recorded;
 const el = { log: $('#logbook'), hud: $('#hud'), engine: $('#engine'), status: $('#status'), board: $('#board'), panel: $('#panel'), viewer: $('#viewer'), toast: $('#toast'), room: $('#room') };
 const engineLabel = (id) => S.engines.find((e) => e.id === id)?.label || { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' }[id] || id || '';
 const missions = () => [...S.missions.values()];
@@ -101,12 +105,37 @@ function enter() {
   Object.assign(S, { phase: 'reading', scan: { startedAt: Date.now() } });
   el.hud.hidden = false;
   el.log.hidden = false;
-  el.engine.hidden = !S.sample;
+  el.engine.hidden = true; // the start screen and the guide say whose month it is
   el.engine.textContent = t('hud.sample');
+  if (story()) return storyStart();
   stopScan = api.scan({}, onScan);
   comeIn();
   tick();
 }
+// The sample: no reading. The six walk in to an empty board, and the guide takes it from there.
+async function storyStart() {
+  held.clear();
+  for (const m of api.missions || []) held.set(m.id, m);
+  Object.assign(S.scan, { over: true }, { story: true });
+  S.hasRead = true; S.phase = 'board';
+  el.log.hidden = !guideOff();
+  drawBoard();
+  for (const p of PEOPLE) await settle(Promise.race([world.arrive(p.id), new Promise((r) => setTimeout(r, 900))]));
+  world.disperse();
+  if (guideOff()) pins();
+  S.walkedIn = true;
+  steer();
+}
+const heldBy = (who) => [...held.values()].find((m) => m.who === who);
+function pull(who) { // they bring their card to the board
+  const m = heldBy(who);
+  if (!m) return false;
+  held.delete(m.id);
+  addMission(m);
+  showCard(S.missions.get(m.id));
+  return true;
+}
+const pins = () => { for (const p of PEOPLE) if (heldBy(p.id) && !missions().some((m) => m.who === p.id && m.state === 'working')) world.setMood(p.id, 'alert'); };
 function onScan(event, d) {
   const s = S.scan;
   if (event === 'progress') Object.assign(s, d);
@@ -123,7 +152,6 @@ function addMission(m) {
   if (S.phase === 'reading' && !S.view) S.phase = 'board';
   world.setMood(m.who, 'alert');
   drawBoard();
-  if (S.phase === 'board') introduceLog();
 }
 async function comeIn() {
   if (S.hasRead) world.settle();
@@ -175,35 +203,46 @@ const on = { go, stop, see: openViewer, quote: (m) => openLog({ session: m.quote
 function drawBoard() {
   const list = missions();
   world.setBoard(list.map((m) => ({ id: m.id, who: m.who, state: m.state === 'ready' ? (m.seen ? 'seen' : 'ready') : m.state === 'working' ? 'working' : 'new' })));
-  const shown = S.phase !== 'open' && S.phase !== 'end' && list.length > 0;
+  const shown = S.phase !== 'open' && S.phase !== 'end' && (list.length > 0 || story());
   el.board.hidden = !shown;
   if (!shown) return world.view({ bottom: 0 });
   const had = document.activeElement?.closest?.('.card')?.dataset.mission, hadText = document.activeElement?.textContent, x = $('.cards', el.board)?.scrollLeft ?? 0;
   const full = list.filter((m) => m.state === 'working').length >= 3; // three at once; the next one waits for a free desk
+  const later = !story() || guideOff(); // in the sample's story every card is needed
   el.board.replaceChildren(
-    h('header', { class: 'board-head' }, team(), S.scan.over ? button(t('board.done'), ending, { kind: 'small' }) : ''),
-    h('div', { class: 'cards', role: 'list' }, list.map((m) => Object.assign(card(m, on, { full }), { role: 'listitem' }))));
-  $('.cards', el.board).scrollLeft = x;
+    h('header', { class: 'board-head' }, team(), S.scan.over && (!story() || guideOff() || S.guide?.last) ? button(t('board.done'), ending, { kind: 'small', 'data-done': true }) : ''),
+    list.length ? h('div', { class: 'cards', role: 'list' }, list.map((m) => Object.assign(card(m, on, { full, later }), { role: 'listitem' }))) : '');
+  if (list.length) $('.cards', el.board).scrollLeft = x;
   // The keyboard stays where it was when a card changes under it.
   if (had) { const c = el.board.querySelector(`[data-mission="${CSS.escape(had)}"]`); ([...(c?.querySelectorAll('button') || [])].find((b) => b.textContent === hadText) || c?.querySelector('button'))?.focus({ preventScroll: true }); }
   if (!S.view) world.view({ bottom: el.board.getBoundingClientRect().height });
+  document.body.style.setProperty('--board-h', `${el.board.getBoundingClientRect().height}px`);
   tick();
+  if (S.guide && !S.view) point();
 }
 // The six, always one tap away, also on a phone where the room shows only a slice of them.
 const team = () => h('ul', { class: 'team', 'aria-label': t('board.team') }, PEOPLE.map((p) => {
   const busy = missions().find((m) => m.who === p.id && m.state === 'working');
   return h('li', {}, h('button', { type: 'button', class: 'mate', 'data-who': p.id, 'aria-label': t('talk.hint', { name: p.name }), onclick: () => meet(p.id) },
-    portrait(p.id, busy ? 'working' : ''), h('span', { class: 'mate-name' }, p.name), busy && h('i', { class: 'mate-busy', 'aria-hidden': 'true' }, EMOJI[busy.deliverable?.kind])));
+    portrait(p.id, busy ? 'working' : ''), h('span', { class: 'mate-name' }, p.name), h('span', { class: 'mate-role' }, p.short), busy && h('i', { class: 'mate-busy', 'aria-hidden': 'true' }, EMOJI[busy.deliverable?.kind])));
 }));
 // Somebody bringing work they have not seen yet opens it; anybody else, a conversation.
 function meet(id) {
+  ended();
   const m = missions().find((x) => x.who === id && x.state === 'ready' && !x.seen);
-  if (m) { close(); openViewer(m); } else if (S.view?.who !== id) { close(); talk(id); }
+  if (m) { close(); openViewer(m); return; }
+  if (story() && !guideOff()) { // the guide is on someone: they go first, and the rest say so
+    const g = S.guide;
+    if (g?.mate === id && !g.talk && heldBy(id)) { close(); pull(id); return; }
+    if (g?.next && g.next !== id && (heldBy(id) || id === 'engineer')) { close(); return talk(id, t('guide.wait', { name: person(g.next).name })); }
+  } else if (story() && heldBy(id)) { close(); pull(id); return; }
+  if (S.view?.who !== id) { close(); talk(id); }
 }
-function showCard(m) {
+function showCard(m, take = true) { // take: also the keyboard, and a flash
   const c = m && el.board.querySelector(`[data-mission="${CSS.escape(m.id)}"]`);
   if (!c) return;
   c.scrollIntoView({ behavior: reduced.matches ? 'auto' : 'smooth', block: 'nearest', inline: 'center' });
+  if (!take) return;
   c.querySelector('button')?.focus({ preventScroll: true });
   c.classList.remove('lit'); void c.offsetWidth; c.classList.add('lit');
 }
@@ -222,39 +261,43 @@ async function go(m) {
 }
 
 // ---------- talk: anyone, any time. Asking for work puts a card on the board. ----------
-function talk(who) {
+function talk(who, wait = '') {
   const p = person(who), said = h('div', { class: 'said', 'aria-live': 'polite' });
   const fixed = api.recorded ? api.talkLine(who) : null; // a recording can only say what was really said
-  const box = h('input', { type: 'text', maxlength: '400', enterkeyhint: 'send', autocomplete: 'off', placeholder: fixed ? '' : t(api.recorded ? 'rec.none' : 'talk.hint', { name: p.name }), 'aria-label': t('talk.hint', { name: p.name }), 'data-main': true, readOnly: !!fixed, disabled: api.recorded && !fixed });
-  if (fixed) box.value = fixed;
-  const send = h('button', { type: 'submit', class: 'btn primary', disabled: api.recorded && !fixed }, h('span', {}, t('talk.send')));
-  let stopTalk = () => {};
+  const box = h('input', { type: 'text', maxlength: '400', enterkeyhint: 'send', autocomplete: 'off', placeholder: fixed ? '' : t(api.recorded ? 'rec.talk' : 'talk.hint', { name: p.name }), 'aria-label': t('talk.hint', { name: p.name }), 'data-main': true, readOnly: !!fixed, disabled: api.recorded && !fixed });
+  if (fixed && !wait) box.value = fixed;
+  if (wait) box.disabled = true;
+  const send = h('button', { type: 'submit', class: `btn primary${S.guide?.talk && S.guide.mate === who && !wait ? ' pulse' : ''}`, disabled: (api.recorded && !fixed) || !!wait }, h('span', {}, t('talk.send')));
+  if (wait) said.append(speech(wait).el);
+  let stopTalk = () => {}, asked = false; // a recording asks its one line once
   const busy = () => missions().some((x) => x.who === who && x.state === 'working');
   const ask = (text) => {
     stopTalk();
     const line = says(''), dots = h('span', { class: 'thinking', 'aria-hidden': true }, h('i'), h('i'), h('i'));
     line.el.prepend(dots);
     said.replaceChildren(h('p', { class: 'you' }, text), line.el);
-    box.value = fixed || ''; send.disabled = true;
+    box.value = ''; send.disabled = true; send.classList.remove('pulse');
+    if (fixed) { asked = true; box.placeholder = t('rec.talk'); box.disabled = true; }
     if (!busy()) world.setMood(who, 'thinking');
     stopTalk = api.talk(who, text, (event, d) => {
       if (event === 'delta') { dots.remove(); line.append(d.text || ''); }
       else if (event === 'mission') {
         const m = d.mission || d;
         addMission(m);
-        const c = S.missions.get(m.id) && card(S.missions.get(m.id), { ...on, stop: (x) => { c.remove(); stop(x); } });
+        const c = S.missions.get(m.id) && card(S.missions.get(m.id), { ...on, stop: (x) => { c.remove(); stop(x); } }, { later: !story() || guideOff() });
+        if (c && story() && !guideOff()) $('.btn.primary', c)?.classList.add('pulse');
         if (c) said.append(c);
       } else if (['done', 'error', 'broken'].includes(event)) {
         dots.remove();
         if (event !== 'done' || !line.text.trim()) line.append((line.text ? ' ' : '') + (d.message || d.error || (event === 'done' ? '' : t('talk.lost'))));
-        line.end(); send.disabled = false;
+        line.end(); send.disabled = asked;
         if (!busy()) world.setMood(who, 'idle');
       }
     });
   };
   const mine = missions().filter((x) => x.who === who), doing = mine.find((x) => x.state === 'working'), next = mine.find((x) => x.state === 'new');
   const words = !api.recorded && h('div', { class: 'words', 'aria-label': p.role }, (p.words || []).map((w) => h('button', { type: 'button', class: 'word', onclick: () => { box.value = box.value.trim() ? `${box.value.trim()} ${w}` : `${w}: `; box.focus(); } }, w)));
-  const now_ = h('dl', { class: 'now' }, doing && [h('dt', {}, t('talk.now')), h('dd', {}, doing.title)],
+  const now_ = !wait && h('dl', { class: 'now' }, doing && [h('dt', {}, t('talk.now')), h('dd', {}, doing.title)],
     h('dt', {}, t('talk.next')), h('dd', {}, next ? next.title : t('talk.free')));
   open({ name: 'talk', onClose: () => { stopTalk(); if (!busy()) world.setMood(who, 'idle'); } },
     speaker({ who, onClose: close, cls: 'talk', body: [now_, said, words, h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); const text = box.value.trim(); if (text) ask(text); else box.focus(); } }, box, send)] }), { who });
@@ -314,8 +357,8 @@ function openViewer(m) {
   const tips = api.recorded ? (fixed ? [fixed] : []) : (w.suggest || []).slice(0, 3);
   const box = h('textarea', { rows: '1', maxlength: '600', placeholder: t('redo.hint'), 'aria-label': t('redo.hint'), disabled: api.recorded });
   const send = (note) => comment(m, note);
-  const say = api.recorded && !fixed ? h('p', { class: 'small' }, t('rec.none')) : h('form', { class: 'comment', onsubmit: (e) => { e.preventDefault(); const note = box.value.trim(); if (!note) return box.focus(); send(note); } },
-    tips.length ? h('div', { class: 'words suggest' }, tips.map((x) => h('button', { type: 'button', class: 'word', onclick: () => send(x) }, x))) : null,
+  const say = api.recorded && !fixed ? h('p', { class: 'small' }, t('rec.nocomment')) : h('form', { class: 'comment', onsubmit: (e) => { e.preventDefault(); const note = box.value.trim(); if (!note) return box.focus(); send(note); } },
+    tips.length ? h('div', { class: 'words suggest' }, tips.map((x) => h('button', { type: 'button', class: `word${S.guide?.see === m.id ? ' pulse' : ''}`, onclick: () => send(x) }, x))) : null,
     h('div', { class: 'comment-row' }, box, h('button', { type: 'submit', class: 'btn primary', disabled: api.recorded }, h('span', {}, t('view.comment')))),
     h('p', { class: 'small' }, t(fixed ? 'rec.note' : 'redo.remember')));
   const foot = h('footer', { class: 'view-foot' },
@@ -353,28 +396,62 @@ async function stop(m) {
     const where = (r?.left || []).filter((x) => !x.includes('.ambition-team')); // their folders first; the team's own only when that is all there is
     if (r?.left?.length) toast((where.length ? where : r.left).join(', '), 6000);
   } catch (e) { S.missions.set(m.id, m); drawBoard(); toast(e.message); return; } // refused: it stays
+  if (story() && m.from !== 'talk') { const { state, work, workId, seen: _s, line, error, ...was } = m; held.set(m.id, was); if (guideOff()) pins(); } // a replay: they can bring it again
   boardEmpty();
 }
-const boardEmpty = () => S.scan.over && !missions().some((m) => open_.includes(m.state)) && setTimeout(() => !S.view && ending(), 1200);
+const boardEmpty = () => S.scan.over && !(story() && (held.size || !guideOff())) && !missions().some((m) => open_.includes(m.state)) && setTimeout(() => !S.view && ending(), 1200);
 
 // ---------- the logbook: everything they read, on this computer ----------
 function openLog(at) {
-  told();
   if (S.view?.name === 'logbook' && !at) return close();
   close();
-  open({ name: 'logbook' }, logbook(api, { at, sample: S.sample, onClose: close }), { full: true, focus: '.log-search' });
+  const intro = !seen('team.logbook') && t(story() ? 'log.intro.sample' : 'log.intro'); // Wren says what it is, the first time only
+  remember('team.logbook');
+  open({ name: 'logbook' }, logbook(api, { at, intro, onClose: close }), { full: true, focus: '.log-search' });
 }
-const told = () => { $('.callout')?.remove(); try { localStorage.setItem('team.logbook', '1'); } catch { /* then Wren may say it again */ } };
-// The first time the board fills, Wren walks over and points at it. After that nobody mentions it.
-async function introduceLog() {
-  try { if (localStorage.getItem('team.logbook') || introduceLog.done) return; } catch { /* say it */ }
-  introduceLog.done = true;
-  await settle(world.approach('expert'), 6000);
-  if (S.view || $('.callout')) return;
-  const line = t('log.intro');
-  world.setMood('expert', 'alert');
-  document.body.append(h('aside', { class: 'callout', 'data-who': 'expert', role: 'status' }, portrait('expert'),
-    h('p', {}, h('b', {}, person('expert').name), ' ', line), h('button', { type: 'button', class: 'x', 'aria-label': t('close'), onclick: told }, '×')));
+// ---------- the guide: one teammate, one line, one thing to tap (design/onboarding/spec.md) ----------
+const guideOff = () => seen(story() ? 'team.guide' : 'team.guide.live');
+function steer() {
+  if (S.phase !== 'board' || (story() && !S.walkedIn)) return;
+  const g = S.guide?.last ? S.guide : guideOff() ? null : story() ? beat(missions()) : liveBeat(missions()); // the last line stays until they act on it
+  if (story() && !guideOff() && missions().some((m) => m.who === 'investor' && (m.work?.version || 0) >= 2)) el.log.hidden = false; // after a card has come from her chat
+  if (g?.key === S.guide?.key) return;
+  const was = S.guide;
+  S.guide = g;
+  if (was?.key === 'live') remember('team.guide.live'); // said once: gone with their first Go or Not now
+  $('.callout')?.remove();
+  for (const n of document.querySelectorAll('.pulse')) n.classList.remove('pulse');
+  if (was?.mate && was.mate !== g?.mate) { world.focus(null); if (!missions().some((m) => m.who === was.mate && m.state === 'working')) world.setMood(was.mate, 'idle'); }
+  if (!g) return;
+  if (g.last) { remember('team.guide'); el.log.hidden = false; pins(); drawBoard(); }
+  if (g.say) document.body.append(h('aside', { class: 'callout', 'data-who': g.who, role: 'status' }, portrait(g.who),
+    h('p', {}, h('b', {}, person(g.who).name), ' ', t(g.say)), h('button', { type: 'button', class: 'x', 'aria-label': t('guide.skip'), onclick: skip }, '×')));
+  point();
+}
+// The ring goes on the real thing: a face in the row, Go, See work or Try it, or Done for today. Keyboard users are taken there.
+function point() {
+  const g = S.guide;
+  if (!g || S.view) return;
+  const on = g.mate ? $(`.mate[data-who="${g.mate}"]`, el.board) : g.last ? $('[data-done]', el.board)
+    : (g.go || g.see) && $(`[data-mission="${CSS.escape(g.go || g.see)}"] .btn.primary`, el.board);
+  for (const n of document.querySelectorAll('.pulse')) if (n !== on) n.classList.remove('pulse');
+  on?.classList.add('pulse');
+  if (g.mate) { world.setMood(g.mate, 'alert'); world.focus(g.mate, { inset: { bottom: el.board.getBoundingClientRect().height + ($('.callout')?.offsetHeight || 0) + 20 } }); }
+  else if (g.go || g.see) showCard(S.missions.get(g.go || g.see), false);
+  if (on && 'keys' in document.body.dataset && (document.activeElement === el.room || document.activeElement === document.body || el.board.contains(document.activeElement))) on.focus({ preventScroll: true });
+}
+// The last line goes once they tap a teammate or Done for today.
+const ended = () => { if (S.guide?.last) { S.guide = null; $('.callout')?.remove(); for (const n of document.querySelectorAll('.pulse')) n.classList.remove('pulse'); } };
+function skip() {
+  remember(story() ? 'team.guide' : 'team.guide.live');
+  $('.callout')?.remove();
+  for (const n of document.querySelectorAll('.pulse')) n.classList.remove('pulse');
+  if (S.guide?.mate) world.focus(null);
+  S.guide = null;
+  el.log.hidden = false;
+  if (story()) pins();
+  drawBoard();
+  el.room.focus({ preventScroll: true });
 }
 
 // ---------- 7. ending ----------
@@ -382,6 +459,7 @@ async function introduceLog() {
 const own = () => api.recorded ? [h('p', { class: 'small' }, t('end.own')), command(t('own.prompt'))] : [h('p', { class: 'small' }, t('end.own.local')), command(t('run.local'))];
 async function ending() {
   if (S.phase === 'end') return;
+  ended();
   S.phase = 'end';
   close();
   drawBoard();
@@ -416,6 +494,7 @@ function tick() {
   if (reading) el.status.textContent = s.reading ? t('scan.reading', { engine: engineLabel(S.engine), time: clock((Date.now() - s.readingAt) / 1000) })
     : s.totalFiles ? t('scan.files', { n: num(s.files), total: num(s.totalFiles) }) : t('scan.starting');
   for (const n of document.querySelectorAll('[data-since]')) n.textContent = clock(Math.max(0, (Date.now() - n.dataset.since) / 1000));
+  if (!S.view) steer();
 }
 
 function listen() {
@@ -429,6 +508,7 @@ function listen() {
   });
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && S.view && S.view.name !== 'opening') { e.preventDefault(); close(); }
+    else if (e.key === 'Escape' && !S.view && $('.callout')) { e.preventDefault(); skip(); }
   });
   addEventListener('keydown', () => (document.body.dataset.keys = ''), true); // focus rings are for people using keys
   addEventListener('pointerdown', () => delete document.body.dataset.keys, true);

@@ -62,6 +62,7 @@ export async function createRecordedApi(base) {
 
   return {
     recorded: true,
+    missions: rec.read?.missions || [], // the month's cards: in the sample each teammate holds theirs until tapped
     async hello() {
       const ran = rec.engine || 'claude';
       return { engines: (rec.engines || []).filter((e) => e.id === ran).map((e) => ({ ...e, installed: true })), engine: ran, sample: true, hasRead: false };

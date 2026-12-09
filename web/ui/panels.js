@@ -42,10 +42,10 @@ const words = (s, n) => {
 // A page, a game or a code change with a page to open is a prototype to try; the rest is work to see.
 const tryable = (w) => !!w && (['page', 'world', 'game'].includes(w.kind) || (w.kind === 'code' && !!w.url));
 
-export function card(m, on, { full = false } = {}) {
+export function card(m, on, { full = false, later = true } = {}) {
   const p = person(m.who), q = m.quote || {}, stop = (kind = '') => button(t('card.stop'), () => on.stop(m), { kind });
   const state = {
-    new: () => [full && h('p', { class: 'live' }, t('card.waits')), button(t('card.go'), () => on.go(m), { kind: 'primary' }), stop()],
+    new: () => [full && h('p', { class: 'live' }, t('card.waits')), button(t('card.go'), () => on.go(m), { kind: 'primary' }), later && button(t('card.later'), () => on.stop(m))], // nothing started yet: not Stop
     working: () => [h('p', { class: 'live', 'aria-live': 'polite' }, h('span', { class: 'job-time tnum', 'data-since': m.startedAt }, ''), m.line || t('card.working')), stop('small')],
     ready: () => [button(t(tryable(m.work) ? 'view.try' : 'card.see'), () => on.see(m), { kind: 'primary', ic: 'go' }), stop()],
     failed: () => [h('p', { class: 'live bad' }, m.error ? cut(m.error, 90) : t('card.failed')), button(t('card.go'), () => on.again(m), { kind: 'primary' }), stop()],
